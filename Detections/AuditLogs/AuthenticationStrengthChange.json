@@ -14,22 +14,40 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerOperator": "gt",
+        "metadata": {
+          "source": {
+            "kind": "Community"
+          },
+          "support": {
+            "tier": "Community"
+          },
+          "author": {
+            "name": "descambiado"
+          },
+          "categories": {
+            "domains": [
+              "Security - Threat Protection",
+              "Identity"
+            ]
+          }
+        },
+        "description": "Identifies when the allowed sign-in method combinations of a custom authentication strength are changed in Microsoft Entra ID.\nAn authentication strength lists the method combinations that satisfy a Conditional Access policy, for example phishing-resistant methods only.\nAn attacker with the Conditional Access Administrator role could add a weaker method to a strength that a policy already uses, so the policy stays in place but accepts weaker sign-ins.\nCreating or deleting a whole strength is not covered, and neither are the advanced options (AAGUIDs and certificate issuers).\nThe alert shows the combinations before and after the change and the id of the strength.\nRef: https://learn.microsoft.com/entra/identity/authentication/concept-authentication-strengths\n",
+        "triggerThreshold": 0,
         "entityMappings": [
           {
             "entityType": "Account",
             "fieldMappings": [
               {
-                "columnName": "InitiatingUserPrincipalName",
-                "identifier": "FullName"
+                "identifier": "FullName",
+                "columnName": "InitiatingUserPrincipalName"
               },
               {
-                "columnName": "InitiatingAccountName",
-                "identifier": "Name"
+                "identifier": "Name",
+                "columnName": "InitiatingAccountName"
               },
               {
-                "columnName": "InitiatingAccountUPNSuffix",
-                "identifier": "UPNSuffix"
+                "identifier": "UPNSuffix",
+                "columnName": "InitiatingAccountUPNSuffix"
               }
             ]
           },
@@ -37,8 +55,8 @@
             "entityType": "Account",
             "fieldMappings": [
               {
-                "columnName": "InitiatingAadUserId",
-                "identifier": "AadUserId"
+                "identifier": "AadUserId",
+                "columnName": "InitiatingAadUserId"
               }
             ]
           },
@@ -46,52 +64,34 @@
             "entityType": "IP",
             "fieldMappings": [
               {
-                "columnName": "InitiatingIPAddress",
-                "identifier": "Address"
+                "identifier": "Address",
+                "columnName": "InitiatingIPAddress"
               }
             ]
           }
         ],
-        "customDetails": {
-          "InitiatingApp": "InitiatingAppName",
-          "StrengthId": "StrengthId",
-          "CombinationsAfter": "CombinationsAfter",
-          "CombinationsBefore": "CombinationsBefore",
-          "Operation": "OperationName"
-        },
+        "query": "AuditLogs\n| where TimeGenerated > ago(2h)\n| where ingestion_time() > ago(1h)\n| where OperationName =~ \"Authentication Strength Policy Update\"\n| where Result !~ \"failure\"\n| extend InitiatingAppName = tostring(InitiatedBy.app.displayName)\n| extend InitiatingUserPrincipalName = tostring(InitiatedBy.user.userPrincipalName)\n| extend InitiatingAadUserId = tostring(InitiatedBy.user.id)\n| extend InitiatingIPAddress = tostring(iff(isnotempty(InitiatedBy.user.ipAddress), InitiatedBy.user.ipAddress, InitiatedBy.app.ipAddress))\n| extend InitiatingAccountName = tostring(split(InitiatingUserPrincipalName, \"@\")[0]), InitiatingAccountUPNSuffix = tostring(split(InitiatingUserPrincipalName, \"@\")[1])\n| mv-apply Target = TargetResources on (\n    mv-expand Property = Target.modifiedProperties\n    | summarize PropertyBag = make_bag(bag_pack(tostring(Property.displayName), bag_pack(\"old\", tostring(Property.oldValue), \"new\", tostring(Property.newValue))))\n  )\n| extend CombinationsBefore = trim('\"', tostring(PropertyBag.AllowedCombinations.old))\n| extend CombinationsAfter = trim('\"', tostring(PropertyBag.AllowedCombinations.new))\n| extend StrengthId = trim('\"', tostring(PropertyBag.Id.new))\n| where isnotempty(CombinationsAfter)\n| mv-apply Combination = split(CombinationsBefore, \"|\") to typeof(string) on (\n    extend Methods = strcat_array(array_sort_asc(split(replace_string(Combination, \" \", \"\"), \",\")), \",\")\n    | where isnotempty(Methods)\n    | summarize NormalizedBefore = tostring(array_sort_asc(make_set(Methods)))\n  )\n| mv-apply Combination = split(CombinationsAfter, \"|\") to typeof(string) on (\n    extend Methods = strcat_array(array_sort_asc(split(replace_string(Combination, \" \", \"\"), \",\")), \",\")\n    | where isnotempty(Methods)\n    | summarize NormalizedAfter = tostring(array_sort_asc(make_set(Methods)))\n  )\n| where NormalizedBefore != NormalizedAfter\n| project-away NormalizedBefore, NormalizedAfter\n| project-reorder TimeGenerated, OperationName, StrengthId, CombinationsBefore, CombinationsAfter, InitiatingUserPrincipalName, InitiatingAppName, InitiatingIPAddress\n",
+        "severity": "Medium",
+        "queryPeriod": "2h",
         "tactics": [
           "CredentialAccess",
           "DefenseEvasion",
           "Persistence"
         ],
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
-        "metadata": {
-          "categories": {
-            "domains": [
-              "Security - Threat Protection",
-              "Identity"
-            ]
-          },
-          "author": {
-            "name": "descambiado"
-          },
-          "source": {
-            "kind": "Community"
-          },
-          "support": {
-            "tier": "Community"
-          }
-        },
-        "queryPeriod": "2h",
+        "name": "Entra ID authentication strength change",
+        "triggerOperator": "gt",
         "status": "InPreview",
         "queryFrequency": "1h",
-        "triggerThreshold": 0,
-        "severity": "Medium",
-        "query": "AuditLogs\n| where TimeGenerated > ago(2h)\n| where ingestion_time() > ago(1h)\n| where OperationName =~ \"Authentication Strength Policy Update\"\n| where Result !~ \"failure\"\n| extend InitiatingAppName = tostring(InitiatedBy.app.displayName)\n| extend InitiatingUserPrincipalName = tostring(InitiatedBy.user.userPrincipalName)\n| extend InitiatingAadUserId = tostring(InitiatedBy.user.id)\n| extend InitiatingIPAddress = tostring(iff(isnotempty(InitiatedBy.user.ipAddress), InitiatedBy.user.ipAddress, InitiatedBy.app.ipAddress))\n| extend InitiatingAccountName = tostring(split(InitiatingUserPrincipalName, \"@\")[0]), InitiatingAccountUPNSuffix = tostring(split(InitiatingUserPrincipalName, \"@\")[1])\n| mv-apply Target = TargetResources on (\n    mv-expand Property = Target.modifiedProperties\n    | summarize PropertyBag = make_bag(bag_pack(tostring(Property.displayName), bag_pack(\"old\", tostring(Property.oldValue), \"new\", tostring(Property.newValue))))\n  )\n| extend CombinationsBefore = trim('\"', tostring(PropertyBag.AllowedCombinations.old))\n| extend CombinationsAfter = trim('\"', tostring(PropertyBag.AllowedCombinations.new))\n| extend StrengthId = trim('\"', tostring(PropertyBag.Id.new))\n| where isnotempty(CombinationsAfter)\n| mv-apply Combination = split(CombinationsBefore, \"|\") to typeof(string) on (\n    extend Methods = strcat_array(array_sort_asc(split(replace_string(Combination, \" \", \"\"), \",\")), \",\")\n    | where isnotempty(Methods)\n    | summarize NormalizedBefore = tostring(array_sort_asc(make_set(Methods)))\n  )\n| mv-apply Combination = split(CombinationsAfter, \"|\") to typeof(string) on (\n    extend Methods = strcat_array(array_sort_asc(split(replace_string(Combination, \" \", \"\"), \",\")), \",\")\n    | where isnotempty(Methods)\n    | summarize NormalizedAfter = tostring(array_sort_asc(make_set(Methods)))\n  )\n| where NormalizedBefore != NormalizedAfter\n| project-away NormalizedBefore, NormalizedAfter\n| project-reorder TimeGenerated, OperationName, StrengthId, CombinationsBefore, CombinationsAfter, InitiatingUserPrincipalName, InitiatingAppName, InitiatingIPAddress\n",
-        "description": "Identifies when the allowed sign-in method combinations of a custom authentication strength are changed in Microsoft Entra ID.\nAn authentication strength lists the method combinations that satisfy a Conditional Access policy, for example phishing-resistant methods only.\nAn attacker with the Conditional Access Administrator role could add a weaker method to a strength that a policy already uses, so the policy stays in place but accepts weaker sign-ins.\nCreating or deleting a whole strength is not covered, and neither are the advanced options (AAGUIDs and certificate issuers).\nThe alert shows the combinations before and after the change and the id of the strength.\nRef: https://learn.microsoft.com/entra/identity/authentication/concept-authentication-strengths\n",
-        "name": "Entra ID authentication strength change"
+        "customDetails": {
+          "StrengthId": "StrengthId",
+          "CombinationsBefore": "CombinationsBefore",
+          "InitiatingApp": "InitiatingAppName",
+          "CombinationsAfter": "CombinationsAfter",
+          "Operation": "OperationName"
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        }
       }
     }
   ]

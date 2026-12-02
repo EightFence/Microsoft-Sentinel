@@ -14,22 +14,40 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerOperator": "gt",
+        "metadata": {
+          "source": {
+            "kind": "Community"
+          },
+          "support": {
+            "tier": "Community"
+          },
+          "author": {
+            "name": "descambiado"
+          },
+          "categories": {
+            "domains": [
+              "Security - Threat Protection",
+              "Identity"
+            ]
+          }
+        },
+        "description": "Identifies when cross-tenant identity synchronization from a partner tenant is allowed in Microsoft Entra ID, either by creating the setting with inbound sync allowed or by changing an existing one to allowed.\nWhen inbound sync is allowed, administrators of the partner tenant can create, update and delete B2B users in this tenant without anyone here creating them.\nAn attacker with at least the Security Administrator role here could allow sync from a tenant they control and use it to push accounts in.\nMicrosoft intends cross-tenant sync for tenants of the same organization, so a partner outside it is worth checking first.\nTurning sync off or deleting the setting does not alert, and the update record does not carry the partner tenant id, so take it from the create record or from the cross-tenant access settings.\nRef: https://learn.microsoft.com/entra/identity/multi-tenant-organizations/cross-tenant-synchronization-overview\n",
+        "triggerThreshold": 0,
         "entityMappings": [
           {
             "entityType": "Account",
             "fieldMappings": [
               {
-                "columnName": "InitiatingUserPrincipalName",
-                "identifier": "FullName"
+                "identifier": "FullName",
+                "columnName": "InitiatingUserPrincipalName"
               },
               {
-                "columnName": "InitiatingAccountName",
-                "identifier": "Name"
+                "identifier": "Name",
+                "columnName": "InitiatingAccountName"
               },
               {
-                "columnName": "InitiatingAccountUPNSuffix",
-                "identifier": "UPNSuffix"
+                "identifier": "UPNSuffix",
+                "columnName": "InitiatingAccountUPNSuffix"
               }
             ]
           },
@@ -37,8 +55,8 @@
             "entityType": "Account",
             "fieldMappings": [
               {
-                "columnName": "InitiatingAadUserId",
-                "identifier": "AadUserId"
+                "identifier": "AadUserId",
+                "columnName": "InitiatingAadUserId"
               }
             ]
           },
@@ -46,52 +64,34 @@
             "entityType": "IP",
             "fieldMappings": [
               {
-                "columnName": "InitiatingIPAddress",
-                "identifier": "Address"
+                "identifier": "Address",
+                "columnName": "InitiatingIPAddress"
               }
             ]
           }
         ],
-        "customDetails": {
-          "InitiatingApp": "InitiatingAppName",
-          "SyncAllowedBefore": "SyncAllowedBefore",
-          "PartnerTenantId": "PartnerTenantId",
-          "SyncAllowedAfter": "SyncAllowedAfter",
-          "Operation": "OperationName"
-        },
+        "query": "AuditLogs\n| where TimeGenerated > ago(2h)\n| where ingestion_time() > ago(1h)\n| where OperationName in~ (\"Create a partner cross-tenant identity sync setting\", \"Update a partner cross-tenant identity sync setting\")\n| where Result !~ \"failure\"\n| extend InitiatingAppName = tostring(InitiatedBy.app.displayName)\n| extend InitiatingUserPrincipalName = tostring(InitiatedBy.user.userPrincipalName)\n| extend InitiatingAadUserId = tostring(InitiatedBy.user.id)\n| extend InitiatingIPAddress = tostring(iff(isnotempty(InitiatedBy.user.ipAddress), InitiatedBy.user.ipAddress, InitiatedBy.app.ipAddress))\n| extend InitiatingAccountName = tostring(split(InitiatingUserPrincipalName, \"@\")[0]), InitiatingAccountUPNSuffix = tostring(split(InitiatingUserPrincipalName, \"@\")[1])\n| mv-apply Target = TargetResources on (\n    mv-expand Property = Target.modifiedProperties\n    | summarize PropertyBag = make_bag(bag_pack(tostring(Property.displayName), bag_pack(\"old\", tostring(Property.oldValue), \"new\", tostring(Property.newValue))))\n  )\n| extend PartnerTenantId = tostring(parse_json(tostring(PropertyBag.PartnerIdentifier.new))[0])\n| extend DetailBefore = parse_json(tostring(parse_json(tostring(PropertyBag.PartnerPolicyDetail.old))[0].Detail))\n| extend DetailAfter = parse_json(tostring(parse_json(tostring(PropertyBag.PartnerPolicyDetail.new))[0].Detail))\n| extend SyncAllowedBefore = tostring(DetailBefore.UserSyncInbound.IsSyncAllowed)\n| extend SyncAllowedAfter = tostring(DetailAfter.UserSyncInbound.IsSyncAllowed)\n| where (SyncAllowedAfter =~ \"true\" and SyncAllowedBefore !~ \"true\") or (isempty(SyncAllowedAfter) and isnotempty(tostring(PropertyBag.PartnerPolicyDetail.new)))\n| project-reorder TimeGenerated, OperationName, PartnerTenantId, SyncAllowedBefore, SyncAllowedAfter, InitiatingUserPrincipalName, InitiatingAppName, InitiatingIPAddress\n",
+        "severity": "Medium",
+        "queryPeriod": "2h",
         "tactics": [
           "InitialAccess",
           "Persistence",
           "DefenseEvasion"
         ],
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
-        "metadata": {
-          "categories": {
-            "domains": [
-              "Security - Threat Protection",
-              "Identity"
-            ]
-          },
-          "author": {
-            "name": "descambiado"
-          },
-          "source": {
-            "kind": "Community"
-          },
-          "support": {
-            "tier": "Community"
-          }
-        },
-        "queryPeriod": "2h",
+        "name": "Entra ID cross-tenant identity sync allowed",
+        "triggerOperator": "gt",
         "status": "InPreview",
         "queryFrequency": "1h",
-        "triggerThreshold": 0,
-        "severity": "Medium",
-        "query": "AuditLogs\n| where TimeGenerated > ago(2h)\n| where ingestion_time() > ago(1h)\n| where OperationName in~ (\"Create a partner cross-tenant identity sync setting\", \"Update a partner cross-tenant identity sync setting\")\n| where Result !~ \"failure\"\n| extend InitiatingAppName = tostring(InitiatedBy.app.displayName)\n| extend InitiatingUserPrincipalName = tostring(InitiatedBy.user.userPrincipalName)\n| extend InitiatingAadUserId = tostring(InitiatedBy.user.id)\n| extend InitiatingIPAddress = tostring(iff(isnotempty(InitiatedBy.user.ipAddress), InitiatedBy.user.ipAddress, InitiatedBy.app.ipAddress))\n| extend InitiatingAccountName = tostring(split(InitiatingUserPrincipalName, \"@\")[0]), InitiatingAccountUPNSuffix = tostring(split(InitiatingUserPrincipalName, \"@\")[1])\n| mv-apply Target = TargetResources on (\n    mv-expand Property = Target.modifiedProperties\n    | summarize PropertyBag = make_bag(bag_pack(tostring(Property.displayName), bag_pack(\"old\", tostring(Property.oldValue), \"new\", tostring(Property.newValue))))\n  )\n| extend PartnerTenantId = tostring(parse_json(tostring(PropertyBag.PartnerIdentifier.new))[0])\n| extend DetailBefore = parse_json(tostring(parse_json(tostring(PropertyBag.PartnerPolicyDetail.old))[0].Detail))\n| extend DetailAfter = parse_json(tostring(parse_json(tostring(PropertyBag.PartnerPolicyDetail.new))[0].Detail))\n| extend SyncAllowedBefore = tostring(DetailBefore.UserSyncInbound.IsSyncAllowed)\n| extend SyncAllowedAfter = tostring(DetailAfter.UserSyncInbound.IsSyncAllowed)\n| where (SyncAllowedAfter =~ \"true\" and SyncAllowedBefore !~ \"true\") or (isempty(SyncAllowedAfter) and isnotempty(tostring(PropertyBag.PartnerPolicyDetail.new)))\n| project-reorder TimeGenerated, OperationName, PartnerTenantId, SyncAllowedBefore, SyncAllowedAfter, InitiatingUserPrincipalName, InitiatingAppName, InitiatingIPAddress\n",
-        "description": "Identifies when cross-tenant identity synchronization from a partner tenant is allowed in Microsoft Entra ID, either by creating the setting with inbound sync allowed or by changing an existing one to allowed.\nWhen inbound sync is allowed, administrators of the partner tenant can create, update and delete B2B users in this tenant without anyone here creating them.\nAn attacker with at least the Security Administrator role here could allow sync from a tenant they control and use it to push accounts in.\nMicrosoft intends cross-tenant sync for tenants of the same organization, so a partner outside it is worth checking first.\nTurning sync off or deleting the setting does not alert, and the update record does not carry the partner tenant id, so take it from the create record or from the cross-tenant access settings.\nRef: https://learn.microsoft.com/entra/identity/multi-tenant-organizations/cross-tenant-synchronization-overview\n",
-        "name": "Entra ID cross-tenant identity sync allowed"
+        "customDetails": {
+          "PartnerTenantId": "PartnerTenantId",
+          "InitiatingApp": "InitiatingAppName",
+          "SyncAllowedAfter": "SyncAllowedAfter",
+          "SyncAllowedBefore": "SyncAllowedBefore",
+          "Operation": "OperationName"
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        }
       }
     }
   ]

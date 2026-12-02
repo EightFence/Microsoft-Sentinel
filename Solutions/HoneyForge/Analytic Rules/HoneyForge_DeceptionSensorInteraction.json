@@ -14,88 +14,88 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "severity": "High",
+        "status": "Available",
+        "suppressionDuration": "5h",
         "query": "CommonSecurityLog\n| where DeviceVendor =~ \"BUI\"\n| where DeviceProduct =~ \"HoneyForge\"\n| extend\n    SrcIpAddr = tostring(SourceIP),\n    DstIpAddr = tostring(DestinationIP),\n    SensorID = tostring(DeviceCustomString1),\n    CustomerID = tostring(DeviceCustomString2),\n    SensorName = iff(\n        isempty(tostring(DeviceCustomString3)),\n        tostring(Computer),\n        tostring(DeviceCustomString3)\n    ),\n    EventType = iff(\n        isempty(tostring(DeviceEventClassID)),\n        \"unknown\",\n        tostring(DeviceEventClassID)\n    ),\n    EventActivity = tostring(Activity),\n    EventProtocol = tostring(Protocol)\n| where isnotempty(SrcIpAddr)\n| where isnotempty(DstIpAddr)\n| summarize\n    TimeGenerated = max(TimeGenerated),\n    FirstSeen = min(TimeGenerated),\n    LastSeen = max(TimeGenerated),\n    EventCount = count(),\n    SourcePorts = make_set(tostring(SourcePort), 20),\n    DestinationPorts = make_set(tostring(DestinationPort), 20),\n    Protocols = make_set(EventProtocol, 10),\n    Activities = make_set(EventActivity, 20),\n    CEFSeverities = make_set(tostring(LogSeverity), 10),\n    DeviceVersions = make_set(tostring(DeviceVersion), 10),\n    Collectors = make_set(tostring(Computer), 10)\n    by\n        SrcIpAddr,\n        DstIpAddr,\n        SensorID,\n        CustomerID,\n        SensorName,\n        EventType\n| extend\n    SourcePortList = strcat_array(SourcePorts, \", \"),\n    DestinationPortList = strcat_array(DestinationPorts, \", \"),\n    ProtocolList = strcat_array(Protocols, \", \"),\n    ActivityList = strcat_array(Activities, \", \"),\n    CEFSeverityList = strcat_array(CEFSeverities, \", \"),\n    DeviceVersionList = strcat_array(DeviceVersions, \", \"),\n    CollectorList = strcat_array(Collectors, \", \")\n| project\n    TimeGenerated,\n    FirstSeen,\n    LastSeen,\n    EventCount,\n    SrcIpAddr,\n    DstIpAddr,\n    SourcePortList,\n    DestinationPortList,\n    ProtocolList,\n    SensorID,\n    SensorName,\n    CustomerID,\n    EventType,\n    ActivityList,\n    CEFSeverityList,\n    DeviceVersionList,\n    CollectorList\n",
-        "tactics": [
-          "Reconnaissance",
-          "InitialAccess"
-        ],
-        "queryFrequency": "5m",
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "queryPeriod": "5m",
-        "customDetails": {
-          "FirstSeen": "FirstSeen",
-          "Activity": "ActivityList",
-          "Customer": "CustomerID",
-          "SensorName": "SensorName",
-          "LastSeen": "LastSeen",
-          "EventType": "EventType",
-          "Protocol": "ProtocolList",
-          "Sensor": "SensorID",
-          "DestinationPorts": "DestinationPortList",
-          "DeviceVersion": "DeviceVersionList",
-          "EventCount": "EventCount",
-          "SourcePorts": "SourcePortList",
-          "Collector": "CollectorList"
-        },
-        "suppressionDuration": "5h",
-        "severity": "High",
-        "triggerOperator": "gt",
-        "entityMappings": [
-          {
-            "entityType": "IP",
-            "fieldMappings": [
-              {
-                "columnName": "SrcIpAddr",
-                "identifier": "Address"
-              }
-            ]
-          },
-          {
-            "entityType": "IP",
-            "fieldMappings": [
-              {
-                "columnName": "DstIpAddr",
-                "identifier": "Address"
-              }
-            ]
-          },
-          {
-            "entityType": "Host",
-            "fieldMappings": [
-              {
-                "columnName": "SensorName",
-                "identifier": "HostName"
-              }
-            ]
-          }
-        ],
-        "suppressionEnabled": false,
-        "description": "Detects an interaction with a HoneyForge deception sensor. Any activity\ninvolving a HoneyForge sensor must be treated as potentially unauthorised\nuntil validated by the security operations team.\n\nHoneyForge sensors are passive decoy devices  - legitimate systems and users\nshould never communicate with them. Any detected interaction may indicate\nnetwork scanning, lateral movement, or an actively compromised device.\n",
         "name": "HoneyForge - Deception Sensor Interaction",
         "triggerThreshold": 0,
-        "status": "Available",
         "incidentConfiguration": {
+          "createIncident": true,
           "groupingConfiguration": {
+            "groupByEntities": [
+              "IP"
+            ],
+            "matchingMethod": "Selected",
             "groupByCustomDetails": [
               "Customer",
               "Sensor"
             ],
-            "enabled": true,
-            "groupByEntities": [
-              "IP"
-            ],
             "reopenClosedIncident": false,
-            "lookbackDuration": "4h",
-            "matchingMethod": "Selected"
-          },
-          "createIncident": true
+            "enabled": true,
+            "lookbackDuration": "4h"
+          }
         },
+        "queryFrequency": "5m",
+        "tactics": [
+          "Reconnaissance",
+          "InitialAccess"
+        ],
+        "triggerOperator": "gt",
+        "customDetails": {
+          "Sensor": "SensorID",
+          "Protocol": "ProtocolList",
+          "LastSeen": "LastSeen",
+          "FirstSeen": "FirstSeen",
+          "SourcePorts": "SourcePortList",
+          "EventType": "EventType",
+          "DestinationPorts": "DestinationPortList",
+          "SensorName": "SensorName",
+          "DeviceVersion": "DeviceVersionList",
+          "EventCount": "EventCount",
+          "Customer": "CustomerID",
+          "Collector": "CollectorList",
+          "Activity": "ActivityList"
+        },
+        "queryPeriod": "5m",
         "alertDetailsOverride": {
-          "alertDisplayNameFormat": "HoneyForge: {{EventType}} from {{SrcIpAddr}} on {{SensorName}}",
-          "alertDescriptionFormat": "HoneyForge detected {{EventCount}} event(s) targeting {{DstIpAddr}}\nusing {{ProtocolList}}. Treat this activity as unauthorised until validated.\n"
-        }
+          "alertDescriptionFormat": "HoneyForge detected {{EventCount}} event(s) targeting {{DstIpAddr}}\nusing {{ProtocolList}}. Treat this activity as unauthorised until validated.\n",
+          "alertDisplayNameFormat": "HoneyForge: {{EventType}} from {{SrcIpAddr}} on {{SensorName}}"
+        },
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SrcIpAddr"
+              }
+            ],
+            "entityType": "IP"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "DstIpAddr"
+              }
+            ],
+            "entityType": "IP"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "SensorName"
+              }
+            ],
+            "entityType": "Host"
+          }
+        ],
+        "description": "Detects an interaction with a HoneyForge deception sensor. Any activity\ninvolving a HoneyForge sensor must be treated as potentially unauthorised\nuntil validated by the security operations team.\n\nHoneyForge sensors are passive decoy devices  - legitimate systems and users\nshould never communicate with them. Any detected interaction may indicate\nnetwork scanning, lateral movement, or an actively compromised device.\n",
+        "suppressionEnabled": false
       }
     }
   ]
