@@ -1,0 +1,107 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/b2f6c507-a28a-40d2-a6de-f5482ce484a3')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/b2f6c507-a28a-40d2-a6de-f5482ce484a3')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{AccountUpn}} clicked a link to {{DomainName}}, which WhoisXML API lists as newly registered.\n",
+          "alertDisplayNameFormat": "{{AccountUpn}} clicked a link to newly registered domain {{DomainName}}"
+        },
+        "query": "// Defender XDR click events can reach the workspace late; set from the live test's measurement\nlet ingestion_delay = 1h;\nlet rule_lookback = 1h;\nlet nrd_lookback = 14d;\n// A user and domain pair this rule alerted on is not alerted on again for this long\nlet dedupe_lookback = 7d;\nlet Allowlisted = union\n    (_GetWatchlist('WhoisXMLDomainAllowlist') | project Domain = tolower(tostring(SearchKey))),\n    (_GetWatchlist('WhoisXMLDomainAllowlistCustom') | project Domain = tolower(tostring(SearchKey)));\nlet AlreadyAlerted = SecurityAlert\n    | where TimeGenerated >= ago(dedupe_lookback)\n    | where ProviderName == \"ASI Scheduled Alerts\"\n    | extend Details = todynamic(tostring(todynamic(ExtendedProperties)[\"Custom Details\"]))\n    | where tostring(Details.WxaRule[0]) == \"R3\"\n    | project AlertKey = strcat(tolower(tostring(Details.WxaUser[0])), \"|\", tostring(Details.WxaDomain[0]));\nlet Clicks = materialize(\n    UrlClickEvents\n    | where TimeGenerated >= ago(ingestion_delay + rule_lookback)\n    | where coalesce(ingestion_time(), TimeGenerated) > ago(rule_lookback)\n    | where ActionType == \"ClickAllowed\" or IsClickedThrough == true\n    | extend ClickHost = tolower(trim_end(@\"\\.\", tostring(parse_url(Url).Host)))\n    | where isnotempty(ClickHost)\n    | extend Labels = split(ClickHost, \".\")\n    | extend LabelCount = array_length(Labels)\n    | extend Cand2 = iff(LabelCount >= 2, strcat(tostring(Labels[LabelCount - 2]), \".\", tostring(Labels[LabelCount - 1])), \"\")\n    | extend Cand3 = iff(LabelCount >= 3, strcat(tostring(Labels[LabelCount - 3]), \".\", Cand2), \"\")\n    | project ClickTime = TimeGenerated, AccountUpn, Url, ClickHost, Cand2, Cand3, Workload, ActionType, IsClickedThrough, IPAddress, NetworkMessageId\n);\nlet Candidates = union\n    (Clicks | where isnotempty(Cand2) | distinct Domain = Cand2),\n    (Clicks | where isnotempty(Cand3) | distinct Domain = Cand3)\n    | distinct Domain;\nWhoisXMLNRD_CL\n| where TimeGenerated >= ago(nrd_lookback)\n| where Reason == \"added\"\n| where DomainName in (Candidates)\n// Allowlisted domains drop out through an anti-join from the small side: an in() filter fails above 1,000,000\n// values, which an imported list can reach\n| join kind=leftanti Allowlisted on $left.DomainName == $right.Domain\n| summarize FeedDate = max(FeedDate) by DomainName\n| join kind=inner (\n    Clicks\n    | extend Candidate = pack_array(Cand2, Cand3)\n    | mv-expand Candidate to typeof(string)\n    | where isnotempty(Candidate)\n) on $left.DomainName == $right.Candidate\n| summarize\n    StartTime = min(ClickTime),\n    EndTime = max(ClickTime),\n    ClickCount = count(),\n    Workloads = make_set(Workload, 3),\n    ClickedThrough = max(toint(IsClickedThrough)),\n    arg_max(ClickTime, Url, IPAddress, NetworkMessageId)\n    by AccountUpn, DomainName, FeedDate\n| where strcat(tolower(AccountUpn), \"|\", DomainName) !in (AlreadyAlerted)\n| extend\n    AccountName = tostring(split(AccountUpn, \"@\")[0]),\n    AccountUpnSuffix = tostring(split(AccountUpn, \"@\")[1]),\n    WxaRule = \"R3\"\n",
+        "description": "Identifies users who clicked a link in email, Teams or Office apps to a domain WhoisXML API lists as newly registered in the last 14 days, where the click was allowed or the user clicked through a warning.\n",
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "DNS"
+            ],
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D"
+          }
+        },
+        "queryFrequency": "1h",
+        "severity": "High",
+        "name": "WhoisXML API - User clicked link to newly registered domain",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "AccountUpn"
+              },
+              {
+                "identifier": "Name",
+                "columnName": "AccountName"
+              },
+              {
+                "identifier": "UPNSuffix",
+                "columnName": "AccountUpnSuffix"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Url",
+                "columnName": "Url"
+              }
+            ],
+            "entityType": "URL"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "DomainName",
+                "columnName": "DomainName"
+              }
+            ],
+            "entityType": "DNS"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "IPAddress"
+              }
+            ],
+            "entityType": "IP"
+          }
+        ],
+        "triggerThreshold": 0,
+        "customDetails": {
+          "Workloads": "Workloads",
+          "WxaRule": "WxaRule",
+          "ClickCount": "ClickCount",
+          "NrdFeedDate": "FeedDate",
+          "WxaDomain": "DomainName",
+          "WxaUser": "AccountUpn",
+          "ClickedThrough": "ClickedThrough"
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "tactics": [
+          "InitialAccess",
+          "Execution"
+        ],
+        "queryPeriod": "14d",
+        "status": "Available"
+      }
+    }
+  ]
+}

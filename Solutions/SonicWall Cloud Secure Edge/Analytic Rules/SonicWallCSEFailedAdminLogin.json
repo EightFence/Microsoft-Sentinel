@@ -14,28 +14,30 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "description": "'A sign-in to the SonicWall Cloud Secure Edge (CSE) Command Center failed (AdminLogin Deny).\nCSE logs failed admin logins at INFO severity, so alerting on severity misses them. Admin\nsign-in normally goes through MySonicWall single sign-on; a failed sign-in with a local\naccount, such as the built-in provisioning account, deserves review.\nEvaluates events by when they reached Sentinel, so events that arrive late (connector\ndelay or a backfill) are evaluated once, when they arrive. The query period is 2 days to\ninclude backfilled events, which keep their own time for up to 48 hours.'\n",
-        "triggerThreshold": 0,
-        "customDetails": {
-          "FailedLogins": "FailedLogins",
-          "SubTypes": "SubTypes",
-          "ClientIps": "ClientIps"
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "Failed Command Center sign-in for {{UserEmail}} between {{FirstFailure}} and {{LastFailure}}.",
+          "alertDisplayNameFormat": "SonicWall CSE: {{FailedLogins}} failed admin login(s) for {{UserEmail}}"
         },
+        "query": "CSEEvents\n| where IngestedAt > ago(1h)\n| where EventType == \"AdminLogin\" and Action == \"Deny\"\n| summarize\n    FailedLogins = count(),\n    FirstFailure = min(EventTime),\n    LastFailure = max(EventTime),\n    SubTypes = make_set(EventSubType),\n    ClientIps = make_set_if(ClientIp, isnotempty(ClientIp), 10),\n    ClientIp = take_anyif(ClientIp, isnotempty(ClientIp)),\n    UserAgent = take_any(ClientUserAgent)\n    by UserEmail, UserName\n| extend\n    AccountName = tostring(split(UserEmail, \"@\")[0]),\n    UPNSuffix = tostring(split(UserEmail, \"@\")[1])\n",
+        "description": "'A sign-in to the SonicWall Cloud Secure Edge (CSE) Command Center failed (AdminLogin Deny).\nCSE logs failed admin logins at INFO severity, so alerting on severity misses them. Admin\nsign-in normally goes through MySonicWall single sign-on; a failed sign-in with a local\naccount, such as the built-in provisioning account, deserves review.\nEvaluates events by when they reached Sentinel, so events that arrive late (connector\ndelay or a backfill) are evaluated once, when they arrive. The query period is 2 days to\ninclude backfilled events, which keep their own time for up to 48 hours.'\n",
+        "queryFrequency": "1h",
+        "severity": "Medium",
         "name": "SonicWall CSE - Failed Command Center admin login",
         "entityMappings": [
           {
             "fieldMappings": [
               {
-                "columnName": "UserEmail",
-                "identifier": "FullName"
+                "identifier": "FullName",
+                "columnName": "UserEmail"
               },
               {
-                "columnName": "AccountName",
-                "identifier": "Name"
+                "identifier": "Name",
+                "columnName": "AccountName"
               },
               {
-                "columnName": "UPNSuffix",
-                "identifier": "UPNSuffix"
+                "identifier": "UPNSuffix",
+                "columnName": "UPNSuffix"
               }
             ],
             "entityType": "Account"
@@ -43,26 +45,24 @@
           {
             "fieldMappings": [
               {
-                "columnName": "ClientIp",
-                "identifier": "Address"
+                "identifier": "Address",
+                "columnName": "ClientIp"
               }
             ],
             "entityType": "IP"
           }
         ],
-        "severity": "Medium",
-        "triggerOperator": "gt",
-        "query": "CSEEvents\n| where IngestedAt > ago(1h)\n| where EventType == \"AdminLogin\" and Action == \"Deny\"\n| summarize\n    FailedLogins = count(),\n    FirstFailure = min(EventTime),\n    LastFailure = max(EventTime),\n    SubTypes = make_set(EventSubType),\n    ClientIps = make_set_if(ClientIp, isnotempty(ClientIp), 10),\n    ClientIp = take_anyif(ClientIp, isnotempty(ClientIp)),\n    UserAgent = take_any(ClientUserAgent)\n    by UserEmail, UserName\n| extend\n    AccountName = tostring(split(UserEmail, \"@\")[0]),\n    UPNSuffix = tostring(split(UserEmail, \"@\")[1])\n",
+        "triggerThreshold": 0,
+        "customDetails": {
+          "SubTypes": "SubTypes",
+          "FailedLogins": "FailedLogins",
+          "ClientIps": "ClientIps"
+        },
         "tactics": [
           "CredentialAccess",
           "InitialAccess"
         ],
-        "queryPeriod": "2d",
-        "alertDetailsOverride": {
-          "alertDisplayNameFormat": "SonicWall CSE: {{FailedLogins}} failed admin login(s) for {{UserEmail}}",
-          "alertDescriptionFormat": "Failed Command Center sign-in for {{UserEmail}} between {{FirstFailure}} and {{LastFailure}}."
-        },
-        "queryFrequency": "1h"
+        "queryPeriod": "2d"
       }
     }
   ]

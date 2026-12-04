@@ -1,0 +1,108 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/bd394636-d5f2-4011-9c94-e2eb9c0fb3b2')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/bd394636-d5f2-4011-9c94-e2eb9c0fb3b2')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "A delivered email from {{SenderFromAddress}} contains a link to a domain that WhoisXML API lists as newly registered.\n",
+          "alertDisplayNameFormat": "Email to {{RecipientEmailAddress}} links to newly registered domain {{DomainName}}"
+        },
+        "query": "// Defender XDR email tables can reach the workspace late; set from the live test's measurement\nlet ingestion_delay = 1h;\nlet rule_lookback = 1h;\nlet nrd_lookback = 14d;\nlet Allowlisted = union\n    (_GetWatchlist('WhoisXMLDomainAllowlist') | project Domain = tolower(tostring(SearchKey))),\n    (_GetWatchlist('WhoisXMLDomainAllowlistCustom') | project Domain = tolower(tostring(SearchKey)));\nlet UrlRows = materialize(\n    EmailUrlInfo\n    | where TimeGenerated >= ago(2 * ingestion_delay + rule_lookback)\n    | where isnotempty(UrlDomain)\n    | extend UrlIngest = coalesce(ingestion_time(), TimeGenerated)\n    | extend Fqdn = tolower(trim_end(@\"\\.\", UrlDomain))\n    | extend Labels = split(Fqdn, \".\")\n    | extend LabelCount = array_length(Labels)\n    | extend Cand2 = iff(LabelCount >= 2, strcat(tostring(Labels[LabelCount - 2]), \".\", tostring(Labels[LabelCount - 1])), \"\")\n    | extend Cand3 = iff(LabelCount >= 3, strcat(tostring(Labels[LabelCount - 3]), \".\", Cand2), \"\")\n    | project UrlTime = TimeGenerated, UrlIngest, NetworkMessageId, Url, Fqdn, Cand2, Cand3, UrlLocation\n);\nlet Candidates = union\n    (UrlRows | where isnotempty(Cand2) | distinct Domain = Cand2),\n    (UrlRows | where isnotempty(Cand3) | distinct Domain = Cand3)\n    | distinct Domain;\nlet NewDomains = WhoisXMLNRD_CL\n    | where TimeGenerated >= ago(nrd_lookback)\n    | where Reason == \"added\"\n    | where DomainName in (Candidates)\n    // Allowlisted domains drop out through an anti-join from the small side: an in() filter fails above 1,000,000\n    // values, which an imported list can reach\n    | join kind=leftanti Allowlisted on $left.DomainName == $right.Domain\n    | summarize FeedDate = max(FeedDate) by DomainName;\n// A message's URL and delivery rows reach the workspace separately, in either order, so both tables are read over\n// the same wider span, and each joined pair is kept only by the run that follows the later of its two rows.\n// Defender streams a further delivery row whenever a message's verdict or location changes; only the first counts\nlet Delivered = EmailEvents\n    | where TimeGenerated >= ago(2 * ingestion_delay + rule_lookback)\n    | where EmailDirection == \"Inbound\"\n    | where DeliveryAction == \"Delivered\"\n    | extend DeliveryIngest = coalesce(ingestion_time(), TimeGenerated)\n    | project NetworkMessageId, DeliveryIngest, RecipientEmailAddress, SenderFromAddress, SenderFromDomain, Subject, DeliveryLocation\n    | summarize arg_min(DeliveryIngest, *) by NetworkMessageId, RecipientEmailAddress;\nNewDomains\n| join kind=inner (\n    UrlRows\n    | extend Candidate = pack_array(Cand2, Cand3)\n    | mv-expand Candidate to typeof(string)\n    | where isnotempty(Candidate)\n) on $left.DomainName == $right.Candidate\n| join kind=inner Delivered on NetworkMessageId\n| where max_of(UrlIngest, DeliveryIngest) > ago(rule_lookback)\n| summarize\n    StartTime = min(UrlTime),\n    EndTime = max(UrlTime),\n    Urls = make_set(Url, 10),\n    UrlLocations = make_set(UrlLocation, 5)\n    by NetworkMessageId, RecipientEmailAddress, SenderFromAddress, SenderFromDomain, Subject, DomainName, FeedDate\n| extend\n    Url = tostring(Urls[0]),\n    RecipientName = tostring(split(RecipientEmailAddress, \"@\")[0]),\n    RecipientUpnSuffix = tostring(split(RecipientEmailAddress, \"@\")[1])\n",
+        "description": "Identifies inbound email delivered to a mailbox that links to a domain WhoisXML API lists as newly registered in the last 14 days. Links to very young domains are a strong phishing signal.\n",
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "DNS"
+            ],
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D"
+          }
+        },
+        "queryFrequency": "1h",
+        "severity": "Medium",
+        "name": "WhoisXML API - Newly registered domain linked in delivered email",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "RecipientEmailAddress"
+              },
+              {
+                "identifier": "Name",
+                "columnName": "RecipientName"
+              },
+              {
+                "identifier": "UPNSuffix",
+                "columnName": "RecipientUpnSuffix"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "NetworkMessageId",
+                "columnName": "NetworkMessageId"
+              },
+              {
+                "identifier": "Recipient",
+                "columnName": "RecipientEmailAddress"
+              }
+            ],
+            "entityType": "MailMessage"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Url",
+                "columnName": "Url"
+              }
+            ],
+            "entityType": "URL"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "DomainName",
+                "columnName": "DomainName"
+              }
+            ],
+            "entityType": "DNS"
+          }
+        ],
+        "triggerThreshold": 0,
+        "customDetails": {
+          "UrlLocations": "UrlLocations",
+          "Sender": "SenderFromAddress",
+          "NrdFeedDate": "FeedDate",
+          "Subject": "Subject"
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "tactics": [
+          "InitialAccess",
+          "ResourceDevelopment"
+        ],
+        "queryPeriod": "14d",
+        "status": "Available"
+      }
+    }
+  ]
+}

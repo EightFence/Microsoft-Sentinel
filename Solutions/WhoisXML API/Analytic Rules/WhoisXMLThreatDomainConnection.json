@@ -1,0 +1,110 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/4f0bbc9b-ad3b-4649-8535-1b5e4e9dacd7')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/4f0bbc9b-ad3b-4649-8535-1b5e4e9dacd7')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{SourceHost}} connected to {{DomainName}}, which the WhoisXML API Threat Intelligence feed lists as {{ThreatTypeList}}.\n",
+          "alertDisplayNameFormat": "Connection to threat intelligence domain {{DomainName}} from {{SourceHost}}",
+          "alertSeverityColumnName": "AlertSeverity"
+        },
+        "query": "let ingestion_delay = 30m;\nlet rule_lookback = 1h;\nlet ti_lookback = 14d;\nlet high_types = dynamic([\"c2\", \"malware\", \"phishing\", \"botnet\"]);\nlet recent = 14d;\nlet aging = 30d;\n// Listings under a registered domain ranked in the top 100,000 are informational only, unless it is a hosting platform\nlet popular_rank = 100000;\n// Host part of a URL or a bare host name; tolerates a missing scheme\nlet host_regex = @\"^(?:[A-Za-z][A-Za-z0-9+.\\-]*://)?(?:[^@/]*@)?([^:/?#]+)\";\nlet Allowlisted = union\n    (_GetWatchlist('WhoisXMLDomainAllowlist') | project Domain = tolower(tostring(SearchKey))),\n    (_GetWatchlist('WhoisXMLDomainAllowlistCustom') | project Domain = tolower(tostring(SearchKey)))\n    | where isnotempty(Domain);\n// Hosting platforms (free website hosts, site builders, dynamic DNS), where each subdomain is a different party's site\nlet HostingPlatformList = union\n    (_GetWatchlist('WhoisXMLHostingPlatforms') | project Domain = trim_end(@\"\\.\", trim(@\"\\s+\", tolower(tostring(SearchKey))))),\n    (_GetWatchlist('WhoisXMLHostingPlatformsCustom') | project Domain = trim_end(@\"\\.\", trim(@\"\\s+\", tolower(tostring(SearchKey)))))\n    | where isnotempty(Domain);\n// At most 100,000 platforms, well inside the 1,000,000 values an in() filter allows\nlet HostingPlatforms = toscalar(HostingPlatformList | summarize make_set(Domain, 100000));\n// The hour's connections, read twice: once for every destination host, then again for the clients of the hosts\n// that matched\nlet Activity = union isfuzzy=true\n        (DeviceNetworkEvents\n        | where TimeGenerated >= ago(ingestion_delay + rule_lookback)\n        | where coalesce(ingestion_time(), TimeGenerated) > ago(rule_lookback)\n        | where isnotempty(RemoteUrl)\n        | where ActionType !has \"ConnectionFailed\"\n        | project\n            EventTime = TimeGenerated,\n            RawHost = RemoteUrl,\n            Url = RemoteUrl,\n            SrcIpAddr = LocalIP,\n            SrcHostname = DeviceName,\n            SrcUsername = InitiatingProcessAccountUpn,\n            ProcessName = InitiatingProcessFileName,\n            LogSource = \"DeviceNetworkEvents\"),\n        (_Im_WebSession(starttime=ago(ingestion_delay + rule_lookback))\n        | where coalesce(ingestion_time(), TimeGenerated) > ago(rule_lookback)\n        | project\n            EventTime = TimeGenerated,\n            RawHost = iff(Url startswith \"/\", tostring(column_ifexists(\"DstFQDN\", \"\")), Url),\n            Url,\n            SrcIpAddr,\n            SrcHostname,\n            SrcUsername,\n            ProcessName = \"\",\n            LogSource = \"ASIM web session\"),\n        (CommonSecurityLog\n        | where TimeGenerated >= ago(ingestion_delay + rule_lookback)\n        | where coalesce(ingestion_time(), TimeGenerated) > ago(rule_lookback)\n        | where isnotempty(DestinationHostName) or isnotempty(RequestURL)\n        | project\n            EventTime = TimeGenerated,\n            RawHost = iff(isnotempty(DestinationHostName), DestinationHostName, RequestURL),\n            Url = RequestURL,\n            SrcIpAddr = SourceIP,\n            SrcHostname = SourceHostName,\n            SrcUsername = SourceUserName,\n            ProcessName = \"\",\n            LogSource = strcat(DeviceVendor, \" \", DeviceProduct))\n    | extend Host = tolower(trim_end(@\"\\.\", extract(host_regex, 1, RawHost)))\n    | where isnotempty(Host);\n// One row per destination host with only its time span and count, summarised before materialize: per-client\n// detail for every host would exhaust the query's memory in estates that reach millions of hosts an hour\nlet ActivityByHost = materialize(\n    Activity\n    | summarize\n        StartTime = min(EventTime),\n        EndTime = max(EventTime),\n        Events = count()\n        by Host\n    | extend Labels = split(Host, \".\")\n    | extend LabelCount = array_length(Labels)\n    | extend Cand2 = iff(LabelCount >= 2, strcat(tostring(Labels[LabelCount - 2]), \".\", tostring(Labels[LabelCount - 1])), \"\")\n    | extend Cand3 = iff(LabelCount >= 3, strcat(tostring(Labels[LabelCount - 3]), \".\", Cand2), \"\")\n    | project-away Labels, LabelCount\n);\nlet Candidates = union\n    (ActivityByHost | where isnotempty(Cand2) | distinct Domain = Cand2),\n    (ActivityByHost | where isnotempty(Cand3) | distinct Domain = Cand3)\n    | distinct Domain;\nlet NCand = toscalar(Candidates | count);\nlet Feed = WhoisXMLThreatDomains_CL\n    | where TimeGenerated >= ago(ti_lookback)\n    | extend FLabels = split(DomainName, \".\")\n    | extend FCount = array_length(FLabels)\n    | extend F2 = iff(FCount >= 2, strcat(tostring(FLabels[FCount - 2]), \".\", tostring(FLabels[FCount - 1])), \"\")\n    | extend F3 = iff(FCount >= 3, strcat(tostring(FLabels[FCount - 3]), \".\", tostring(FLabels[FCount - 2]), \".\", tostring(FLabels[FCount - 1])), \"\")\n    | project-away FLabels, FCount;\nlet ActiveThreats = materialize(\n    union\n        (Feed | where NCand <= 900000 | where DomainName in (Candidates) or F3 in (Candidates)),\n        (Feed | where NCand > 900000\n            | extend Key = pack_array(DomainName, F3)\n            | mv-expand Key to typeof(string)\n            | join kind=inner hint.shufflekey=Key (Candidates | project Key = Domain) on Key\n            | project-away Key, Key1)\n    // An allowlisted registered domain also covers every host listed under it. One anti-join from the small side per\n    // name (the listing, its last two labels, its last three): an in() filter fails above 1,000,000 values\n    | join kind=leftanti Allowlisted on $left.DomainName == $right.Domain\n    | join kind=leftanti Allowlisted on $left.F2 == $right.Domain\n    | join kind=leftanti Allowlisted on $left.F3 == $right.Domain\n    // A listing under a hosting platform (its last two to four labels, the most specific entry first) is a different\n    // party's site and keeps its severity; the platform itself and its own www host (www.weebly.com) do not\n    | extend Labels = split(DomainName, \".\")\n    | extend F4 = iff(array_length(Labels) >= 4, strcat(tostring(Labels[array_length(Labels) - 4]), \".\", F3), \"\")\n    | extend Platform = iff(F4 in (HostingPlatforms), F4, iff(F3 in (HostingPlatforms), F3, iff(F2 in (HostingPlatforms), F2, \"\")))\n    | extend OwnHost = array_length(Labels) == array_length(split(Platform, \".\")) + 1 and tostring(Labels[0]) == \"www\"\n    | extend Hosted = isnotempty(Platform) and DomainName != Platform and not(OwnHost)\n    | project-away Labels, F4\n    | extend StateKey = FeedDate + FeedVersion * 1s\n    | summarize arg_max(StateKey, ChangeType, FirstSeen, LastSeen, ParentRank, IsPublicSuffix, Hosted) by DomainName, ThreatType\n    | where ChangeType != \"removed\"\n    | summarize\n        ThreatTypes = make_set(ThreatType, 10),\n        FeedFirstSeen = min(FirstSeen),\n        FeedLastSeen = max(LastSeen),\n        ParentRank = max(ParentRank),\n        SuffixListing = max(toint(IsPublicSuffix)),\n        HostedListing = max(toint(Hosted))\n        by DomainName\n    | extend IsHighType = array_length(set_intersect(ThreatTypes, high_types)) > 0\n    | extend LastSeenAge = now() - FeedLastSeen\n    | extend AlertSeverity = case(\n        ParentRank between (1 .. popular_rank) and HostedListing == 0, \"Informational\",\n        IsHighType and LastSeenAge <= recent, \"High\",\n        LastSeenAge <= aging, \"Medium\",\n        \"Low\")\n    | extend ThreatTypeList = strcat_array(ThreatTypes, \", \")\n);\nlet MatchKeys = ActiveThreats | project DomainName;\n// A listing that is itself a public suffix (mysynology.net, s3.amazonaws.com) matches only its own name: the hosts under it belong to unrelated parties\nlet SuffixKeys = ActiveThreats | where SuffixListing == 1 | project DomainName;\nlet Resolved = ActivityByHost\n    | where Host in (MatchKeys) or Cand2 in (MatchKeys) or Cand3 in (MatchKeys)\n    | extend Candidate = set_union(pack_array(Host), pack_array(Cand2, Cand3))\n    | mv-expand Candidate to typeof(string)\n    | where Candidate in (MatchKeys)\n    | where Candidate == Host or Candidate !in (SuffixKeys);\nlet MatchedHosts = Resolved | distinct Host;\n// Clients only for the hosts that matched, joined from the small side: an in() filter fails above 1,000,000\n// values, which one domain with generated subdomains can reach\nlet ClientsByHost = MatchedHosts\n    | join kind=rightsemi Activity on Host\n    // Proxy logs often leave SrcHostname empty; the client's IP address stands in for it\n    | extend SrcClient = coalesce(SrcHostname, SrcIpAddr)\n    | summarize\n        HostHll = hll_if(SrcClient, isnotempty(SrcClient)),\n        SourceHosts = make_set_if(SrcClient, isnotempty(SrcClient), 20),\n        SourceIps = make_set(SrcIpAddr, 20),\n        Users = make_set(SrcUsername, 20),\n        Processes = make_set(ProcessName, 10),\n        LogSources = make_set(LogSource, 5),\n        SampleUrls = make_set(Url, 5)\n        by Host;\nActiveThreats\n| join kind=inner Resolved on $left.DomainName == $right.Candidate\n| join kind=inner ClientsByHost on Host\n| summarize\n    StartTime = min(StartTime),\n    EndTime = max(EndTime),\n    EventCount = sum(Events),\n    HostHll = hll_merge(HostHll),\n    arg_max(Events, SourceHosts, SourceIps, Users, Processes, LogSources, SampleUrls)\n    by DomainName, ThreatTypeList, AlertSeverity, FeedFirstSeen, FeedLastSeen, ParentRank\n| extend HostCount = dcount_hll(HostHll)\n| extend\n    SourceHost = tostring(SourceHosts[0]),\n    SourceIp = tostring(SourceIps[0]),\n    AccountName = tostring(Users[0]),\n    Url = tostring(SampleUrls[0])\n| project-away HostHll, Events\n",
+        "description": "Identifies endpoint connections and web proxy requests to a domain listed in the WhoisXML API Threat Intelligence feed, using Defender for Endpoint, ASIM web session and CEF proxy logs.\n",
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "DNS"
+            ],
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D"
+          }
+        },
+        "queryFrequency": "1h",
+        "severity": "Medium",
+        "name": "WhoisXML API - Connection to threat intelligence domain from endpoint or proxy",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "DomainName",
+                "columnName": "DomainName"
+              }
+            ],
+            "entityType": "DNS"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "SourceHost"
+              }
+            ],
+            "entityType": "Host"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SourceIp"
+              }
+            ],
+            "entityType": "IP"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AccountName"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Url",
+                "columnName": "Url"
+              }
+            ],
+            "entityType": "URL"
+          }
+        ],
+        "triggerThreshold": 0,
+        "customDetails": {
+          "EventCount": "EventCount",
+          "FeedFirstSeen": "FeedFirstSeen",
+          "ThreatTypes": "ThreatTypeList",
+          "HostCount": "HostCount",
+          "FeedLastSeen": "FeedLastSeen",
+          "LogSources": "LogSources",
+          "Processes": "Processes",
+          "ParentRank": "ParentRank"
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "tactics": [
+          "CommandAndControl",
+          "InitialAccess"
+        ],
+        "queryPeriod": "14d",
+        "status": "Available"
+      }
+    }
+  ]
+}
