@@ -1,0 +1,95 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/3b9d6f2e-7c41-4a8e-9d55-1f0e6b2a8c73')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/3b9d6f2e-7c41-4a8e-9d55-1f0e6b2a8c73')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerThreshold": 0,
+        "tactics": [
+          "Persistence",
+          "PrivilegeEscalation"
+        ],
+        "description": "Identifies when a user creates an agent identity blueprint (Microsoft Entra Agent ID), which AuditLogs record as \"Add application\" followed by \"Add user sponsor\" on the same application with the same CorrelationId, because the \"Add application\" record alone does not mark the object as a blueprint.\nA sponsor is required when a blueprint is created, so the sponsor record is the reliable marker.\nWhen the tenant setting \"Users can create agent blueprints\" is Yes, any member user can create a blueprint through Microsoft Graph, and in testing this still worked with \"Users can register applications\" set to No.\nConfirm that the user is expected to build agents, for example holds the Agent ID Developer role, and check whether a credential was added to the new object, since a blueprint is an application identity that does not depend on the user's own sign-in.\nRef: https://learn.microsoft.com/entra/agent-id/create-blueprint\n",
+        "queryPeriod": "2h",
+        "triggerOperator": "gt",
+        "customDetails": {
+          "UserAgent": "UserAgent",
+          "BlueprintObjectId": "AppObjectId",
+          "BlueprintName": "AppDisplayName"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "InitiatingUserPrincipalName"
+              },
+              {
+                "identifier": "Name",
+                "columnName": "InitiatingAccountName"
+              },
+              {
+                "identifier": "UPNSuffix",
+                "columnName": "InitiatingAccountUPNSuffix"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "AadUserId",
+                "columnName": "InitiatingAadUserId"
+              }
+            ]
+          },
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "InitiatingIPAddress"
+              }
+            ]
+          }
+        ],
+        "name": "Entra ID agent identity blueprint created by user",
+        "queryFrequency": "1h",
+        "query": "let AppCreated = AuditLogs\n| where TimeGenerated > ago(2h)\n| where OperationName =~ \"Add application\"\n| where Result !~ \"failure\"\n| where isnotempty(tostring(InitiatedBy.user.id))\n| extend AppIngestionTime = ingestion_time()\n| extend InitiatingAadUserId = tostring(InitiatedBy.user.id)\n| extend InitiatingUserPrincipalName = tostring(InitiatedBy.user.userPrincipalName)\n| extend InitiatingIPAddress = tostring(InitiatedBy.user.ipAddress)\n| extend AppDisplayName = tostring(TargetResources[0].displayName)\n| extend AppObjectId = tostring(TargetResources[0].id)\n| extend UserAgent = tostring(AdditionalDetails[0].value);\nlet SponsorAdded = AuditLogs\n| where TimeGenerated > ago(2h)\n| where OperationName =~ \"Add user sponsor\"\n| where Result !~ \"failure\"\n| extend SponsorTargetId = tostring(TargetResources[0].id)\n| extend SponsorTargetType = tostring(TargetResources[0].type)\n| where SponsorTargetType =~ \"Application\"\n| project CorrelationId, SponsorTargetId, SponsorTime = TimeGenerated, SponsorIngestionTime = ingestion_time();\nAppCreated\n| join kind=inner SponsorAdded on CorrelationId\n| where SponsorTargetId == AppObjectId\n| summarize arg_min(SponsorIngestionTime, *) by AppObjectId\n| extend PairAvailableTime = max_of(AppIngestionTime, SponsorIngestionTime)\n| where PairAvailableTime > ago(1h)\n| extend InitiatingAccountName = tostring(split(InitiatingUserPrincipalName, \"@\")[0]), InitiatingAccountUPNSuffix = tostring(split(InitiatingUserPrincipalName, \"@\")[1])\n| project TimeGenerated, OperationName, AppDisplayName, AppObjectId, InitiatingUserPrincipalName, InitiatingAadUserId, InitiatingAccountName, InitiatingAccountUPNSuffix, InitiatingIPAddress, UserAgent, SponsorTime, CorrelationId\n",
+        "severity": "Medium",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "status": "InPreview",
+        "metadata": {
+          "support": {
+            "tier": "Community"
+          },
+          "author": {
+            "name": "descambiado"
+          },
+          "source": {
+            "kind": "Community"
+          },
+          "categories": {
+            "domains": [
+              "Security - Threat Protection",
+              "Identity"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
