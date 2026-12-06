@@ -14,91 +14,91 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "customDetails": {
-          "LastObserved": "LastObserved",
-          "Classification": "Classification",
-          "Freshness": "Freshness",
-          "TLP": "TLP",
-          "IndicatorId": "StixId",
-          "Clusters": "Clusters",
-          "Direction": "Direction",
-          "MaliciousScore": "MaliciousScore",
-          "ActorLabels": "Actors",
-          "ClusterKey": "ClusterKey",
-          "DeliveredMessages": "Delivered",
-          "MatchType": "MatchType"
-        },
-        "description": "'Detects email (Microsoft Defender for Office 365, EmailEvents and EmailUrlInfo) that involves an active Malanta domain, or a parent of it, in one of three ways: a URL in the message (any direction), the sender domain of an inbound message, or the recipient domain of an outbound message. Requires the Microsoft Defender XDR connector with email events streamed to the workspace.\nMITRE ATT&CK follows direction and match: inbound mail maps to the pre-attack origin (Phishing for Information T1598, Acquire or Compromise Infrastructure T1583/T1584, Stage Capabilities T1608 for links) plus Initial Access (Phishing T1566); a link in internal mail to T1608 and Internal Spearphishing T1534; a link in outbound mail to Compromise Accounts T1586 (check the sending account); mail sent to a Malanta domain to T1598, T1583/T1584 and T1566.\nSeverity: High for mail sent to a Malanta domain and for a delivered or internal message with an IOPA domain Malanta observed in the last 30 days; Low for a link in outbound mail (often a user forwarding a report) and for stale indicators; Medium otherwise.\nIncidents: alerts for domains of the same Malanta cluster are grouped into one incident (custom detail ClusterKey; a domain without a cluster groups by itself).\nInvestigation: check whether the URL was clicked (UrlClickEvents), the recipients and the sender; for outbound mail, whether the sending account is compromised or the user is corresponding with a lookalike domain.'\n",
         "triggerThreshold": 0,
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "{{InternalUser}}: {{EmailContext}} ({{Indicator}}). Direction, match type, freshness, delivery counts and clusters are in the custom details.",
-          "alertDisplayNameFormat": "Malanta {{Classification}} domain {{Indicator}} - {{EmailContext}}",
-          "alertDynamicProperties": [
-            {
-              "value": "AlertTechniques",
-              "alertProperty": "Techniques"
-            }
-          ],
-          "alertTacticsColumnName": "AlertTactics",
-          "alertSeverityColumnName": "AlertSeverity"
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "reopenClosedIncident": false,
+            "enabled": true,
+            "lookbackDuration": "P1D",
+            "groupByCustomDetails": [
+              "ClusterKey"
+            ],
+            "matchingMethod": "Selected"
+          }
         },
-        "triggerOperator": "gt",
+        "query": "let telemetryWindow = 1h;\n// Events are matched by when they reached the workspace (ingestion_time()), so one logged late is still matched, once;\n// TimeGenerated only bounds the scan to events up to <ingestionDelay> late.\nlet ingestionDelay = 1h;\nlet excludeStale = false;\n// Subqueries used more than once are computed once (materialize).\n// Indicator values are normalized like MalantaIndicators: lowercase, no trailing dot, IPv4-mapped IPv6 (how Defender\n// for Endpoint logs IPv4 on dual-stack sockets) as IPv4, other IPv6 expanded.\nlet normalize = (v:string) {\n    let s = replace_regex(tolower(trim_end(@\"\\.\", trim(@\"\\s\", v))), @\"^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$\", @\"\\1\");\n    iff(s contains \":\", tostring(parse_ipv6(s)), s)\n};\nlet allow = _GetWatchlist('MalantaAllowlist')\n    | where isempty(tostring(column_ifexists('ExpiresOn', ''))) or todatetime(tostring(column_ifexists('ExpiresOn', ''))) > now()\n    | project Allowed = normalize(tostring(column_ifexists('Indicator', '')));\nlet indicators = MalantaIndicators(14d)\n    | where Active and ObservableType == \"domain\"\n    | where not(excludeStale and Freshness == \"stale\")\n    | where NormalizedObservable !in (allow)\n    | project Indicator = NormalizedObservable, StixId, Classification, MaliciousScore, Freshness, LastObserved, ActorLabels, TLP;\nlet clusters = MalantaClusterMembership(14d)\n    | where MembershipActive\n    | summarize ClusterIds = make_set(ClusterId, 20), ClusterNames = make_set(ClusterName, 20) by StixId = IndicatorStixId;\n// Messages that arrived in the window, plus older ones for the link lookup (a URL row can arrive after its message's row).\nlet mailLookup = materialize(EmailEvents\n    | where TimeGenerated > ago(telemetryWindow + ingestionDelay + 1h)\n    | project MailTime = TimeGenerated, MailIngested = ingestion_time(), NetworkMessageId, Direction = tostring(column_ifexists(\"EmailDirection\", \"\")), RecipientEmailAddress,\n              SenderFromAddress, SenderFromDomain = tolower(tostring(column_ifexists(\"SenderFromDomain\", \"\"))),\n              SenderMailFromDomain = tolower(tostring(column_ifexists(\"SenderMailFromDomain\", \"\"))), Subject, DeliveryAction);\nlet mail = mailLookup | where MailIngested > ago(telemetryWindow) | project-away MailIngested;\nlet byLink = EmailUrlInfo\n    | where TimeGenerated > ago(telemetryWindow + ingestionDelay)\n    | where ingestion_time() > ago(telemetryWindow)\n    | extend MatchedName = trim_end(@\"\\.\", tolower(coalesce(UrlDomain, tostring(parse_url(Url).Host))))\n    | where isnotempty(MatchedName)\n    | project TimeGenerated, NetworkMessageId, Url, MatchedName, MatchType = \"Link\"\n    | join kind=leftouter (mailLookup | project-away MailIngested) on NetworkMessageId\n    | project-away NetworkMessageId1, MailTime;\nlet bySender = mail\n    | where Direction == \"Inbound\"\n    // the From and MailFrom domains, once when they are the same\n    | mv-expand MatchedName = set_union(pack_array(SenderFromDomain), pack_array(SenderMailFromDomain)) to typeof(string)\n    | where isnotempty(MatchedName)\n    | extend TimeGenerated = MailTime, Url = \"\", MatchType = \"Sender\"\n    | project-away MailTime;\nlet byRecipient = mail\n    | where Direction == \"Outbound\"\n    | extend MatchedName = tolower(tostring(split(RecipientEmailAddress, \"@\")[1]))\n    | where isnotempty(MatchedName)\n    | extend TimeGenerated = MailTime, Url = \"\", MatchType = \"Recipient\"\n    | project-away MailTime;\nunion byLink, bySender, byRecipient\n// Match the name and each parent (a.b.example.com -> b.example.com -> example.com); a bare TLD is skipped.\n| extend NameLabels = split(trim_end(@\"\\.\", MatchedName), \".\")\n| mv-expand with_itemindex = LabelIndex NameLabel = NameLabels to typeof(string)\n| where LabelIndex < array_length(NameLabels) - 1\n| extend Candidate = strcat_array(array_slice(NameLabels, LabelIndex, -1), \".\")\n| join kind=inner indicators on $left.Candidate == $right.Indicator\n| join kind=leftouter clusters on StixId\n| extend ClusterKey = iff(array_length(ClusterIds) > 0, tostring(array_sort_asc(ClusterIds)[0]), strcat(\"indicator:\", Indicator))\n| extend Direction = iff(isempty(Direction), \"Unknown\", Direction)\n| extend InternalUser = iff(Direction == \"Outbound\", SenderFromAddress, RecipientEmailAddress)\n| summarize FirstSeen = min(TimeGenerated), Urls = make_set_if(Url, isnotempty(Url), 10), Messages = dcount(NetworkMessageId),\n    Delivered = dcountif(NetworkMessageId, DeliveryAction == \"Delivered\"), Senders = make_set(SenderFromAddress, 5), Recipients = make_set(RecipientEmailAddress, 5),\n    Subjects = make_set(Subject, 5)\n    by InternalUser, Direction, MatchType, Indicator, StixId, Classification, MaliciousScore, Freshness, LastObserved,\n       Actors = tostring(ActorLabels), Clusters = tostring(ClusterNames), ClusterKey, TLP\n| extend Url = tostring(Urls[0])\n| extend EmailContext = case(MatchType == \"Sender\", \"inbound email sent from this domain\",\n                             MatchType == \"Recipient\", \"outbound email sent to this domain\",\n                             Direction == \"Intra-org\", \"link in an internal email\",\n                             Direction == \"Outbound\", \"link in an outbound email\",\n                             Direction == \"Inbound\", \"link in an inbound email\", \"link in an email\")\n| extend AlertSeverity = case(Freshness == \"stale\", \"Low\",\n                              MatchType == \"Recipient\", \"High\",\n                              MatchType == \"Link\" and Direction == \"Outbound\", \"Low\",\n                              Freshness == \"fresh\" and Classification has \"IOPA\" and (Delivered > 0 or Direction == \"Intra-org\"), \"High\",\n                              \"Medium\")\n| extend AlertTactics = case(MatchType == \"Link\" and Direction == \"Intra-org\", \"ResourceDevelopment,LateralMovement\",\n                             MatchType == \"Link\" and Direction == \"Outbound\", \"ResourceDevelopment\",\n                             \"Reconnaissance,ResourceDevelopment,InitialAccess\"),\n         AlertTechniques = case(MatchType == \"Link\" and Direction == \"Intra-org\", '[\"T1608\",\"T1534\"]',\n                                MatchType == \"Link\" and Direction == \"Outbound\", '[\"T1586\"]',\n                                MatchType == \"Link\", '[\"T1598\",\"T1583\",\"T1584\",\"T1608\",\"T1566\"]',\n                                '[\"T1598\",\"T1583\",\"T1584\",\"T1566\"]')\n// Alert start = the first matching event (without TimeGenerated, Sentinel uses the start of the query period).\n| extend TimeGenerated = FirstSeen\n",
+        "status": "Available",
+        "entityMappings": [
+          {
+            "entityType": "Mailbox",
+            "fieldMappings": [
+              {
+                "columnName": "InternalUser",
+                "identifier": "MailboxPrimaryAddress"
+              }
+            ]
+          },
+          {
+            "entityType": "URL",
+            "fieldMappings": [
+              {
+                "columnName": "Url",
+                "identifier": "Url"
+              }
+            ]
+          },
+          {
+            "entityType": "DNS",
+            "fieldMappings": [
+              {
+                "columnName": "Indicator",
+                "identifier": "DomainName"
+              }
+            ]
+          }
+        ],
+        "queryFrequency": "1h",
+        "name": "Malanta - Email containing a Malanta domain or URL",
+        "queryPeriod": "14d",
+        "severity": "Medium",
         "tactics": [
           "Reconnaissance",
           "ResourceDevelopment",
           "InitialAccess",
           "LateralMovement"
         ],
+        "description": "'Detects email (Microsoft Defender for Office 365, EmailEvents and EmailUrlInfo) that involves an active Malanta domain, or a parent of it, in one of three ways: a URL in the message (any direction), the sender domain of an inbound message, or the recipient domain of an outbound message. Requires the Microsoft Defender XDR connector with email events streamed to the workspace.\nMITRE ATT&CK follows direction and match: inbound mail maps to the pre-attack origin (Phishing for Information T1598, Acquire or Compromise Infrastructure T1583/T1584, Stage Capabilities T1608 for links) plus Initial Access (Phishing T1566); a link in internal mail to T1608 and Internal Spearphishing T1534; a link in outbound mail to Compromise Accounts T1586 (check the sending account); mail sent to a Malanta domain to T1598, T1583/T1584 and T1566.\nSeverity: High for mail sent to a Malanta domain and for a delivered or internal message with an IOPA domain Malanta observed in the last 30 days; Low for a link in outbound mail (often a user forwarding a report) and for stale indicators; Medium otherwise.\nIncidents: alerts for domains of the same Malanta cluster are grouped into one incident (custom detail ClusterKey; a domain without a cluster groups by itself).\nInvestigation: check whether the URL was clicked (UrlClickEvents), the recipients and the sender; for outbound mail, whether the sending account is compromised or the user is corresponding with a lookalike domain.'\n",
+        "customDetails": {
+          "IndicatorId": "StixId",
+          "Clusters": "Clusters",
+          "Freshness": "Freshness",
+          "DeliveredMessages": "Delivered",
+          "MatchType": "MatchType",
+          "MaliciousScore": "MaliciousScore",
+          "LastObserved": "LastObserved",
+          "ClusterKey": "ClusterKey",
+          "TLP": "TLP",
+          "ActorLabels": "Actors",
+          "Direction": "Direction",
+          "Classification": "Classification"
+        },
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "status": "Available",
-        "entityMappings": [
-          {
-            "fieldMappings": [
-              {
-                "identifier": "MailboxPrimaryAddress",
-                "columnName": "InternalUser"
-              }
-            ],
-            "entityType": "Mailbox"
-          },
-          {
-            "fieldMappings": [
-              {
-                "identifier": "Url",
-                "columnName": "Url"
-              }
-            ],
-            "entityType": "URL"
-          },
-          {
-            "fieldMappings": [
-              {
-                "identifier": "DomainName",
-                "columnName": "Indicator"
-              }
-            ],
-            "entityType": "DNS"
-          }
-        ],
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "reopenClosedIncident": false,
-            "enabled": true,
-            "groupByCustomDetails": [
-              "ClusterKey"
-            ],
-            "matchingMethod": "Selected",
-            "lookbackDuration": "P1D"
-          }
+        "alertDetailsOverride": {
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDynamicProperties": [
+            {
+              "alertProperty": "Techniques",
+              "value": "AlertTechniques"
+            }
+          ],
+          "alertDisplayNameFormat": "Malanta {{Classification}} domain {{Indicator}} - {{EmailContext}}",
+          "alertDescriptionFormat": "{{InternalUser}}: {{EmailContext}} ({{Indicator}}). Direction, match type, freshness, delivery counts and clusters are in the custom details.",
+          "alertTacticsColumnName": "AlertTactics"
         },
-        "query": "let telemetryWindow = 1h;\n// Events are matched by when they reached the workspace (ingestion_time()), so one logged late is still matched, once;\n// TimeGenerated only bounds the scan to events up to <ingestionDelay> late.\nlet ingestionDelay = 1h;\nlet excludeStale = false;\n// Subqueries used more than once are computed once (materialize).\n// Indicator values are normalized like MalantaIndicators: lowercase, no trailing dot, IPv4-mapped IPv6 (how Defender\n// for Endpoint logs IPv4 on dual-stack sockets) as IPv4, other IPv6 expanded.\nlet normalize = (v:string) {\n    let s = replace_regex(tolower(trim_end(@\"\\.\", trim(@\"\\s\", v))), @\"^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$\", @\"\\1\");\n    iff(s contains \":\", tostring(parse_ipv6(s)), s)\n};\nlet allow = _GetWatchlist('MalantaAllowlist')\n    | where isempty(tostring(column_ifexists('ExpiresOn', ''))) or todatetime(tostring(column_ifexists('ExpiresOn', ''))) > now()\n    | project Allowed = normalize(tostring(column_ifexists('Indicator', '')));\nlet indicators = MalantaIndicators(14d)\n    | where Active and ObservableType == \"domain\"\n    | where not(excludeStale and Freshness == \"stale\")\n    | where NormalizedObservable !in (allow)\n    | project Indicator = NormalizedObservable, StixId, Classification, MaliciousScore, Freshness, LastObserved, ActorLabels, TLP;\nlet clusters = MalantaClusterMembership(14d)\n    | where MembershipActive\n    | summarize ClusterIds = make_set(ClusterId, 20), ClusterNames = make_set(ClusterName, 20) by StixId = IndicatorStixId;\n// Messages that arrived in the window, plus older ones for the link lookup (a URL row can arrive after its message's row).\nlet mailLookup = materialize(EmailEvents\n    | where TimeGenerated > ago(telemetryWindow + ingestionDelay + 1h)\n    | project MailTime = TimeGenerated, MailIngested = ingestion_time(), NetworkMessageId, Direction = tostring(column_ifexists(\"EmailDirection\", \"\")), RecipientEmailAddress,\n              SenderFromAddress, SenderFromDomain = tolower(tostring(column_ifexists(\"SenderFromDomain\", \"\"))),\n              SenderMailFromDomain = tolower(tostring(column_ifexists(\"SenderMailFromDomain\", \"\"))), Subject, DeliveryAction);\nlet mail = mailLookup | where MailIngested > ago(telemetryWindow) | project-away MailIngested;\nlet byLink = EmailUrlInfo\n    | where TimeGenerated > ago(telemetryWindow + ingestionDelay)\n    | where ingestion_time() > ago(telemetryWindow)\n    | extend MatchedName = trim_end(@\"\\.\", tolower(coalesce(UrlDomain, tostring(parse_url(Url).Host))))\n    | where isnotempty(MatchedName)\n    | project TimeGenerated, NetworkMessageId, Url, MatchedName, MatchType = \"Link\"\n    | join kind=leftouter (mailLookup | project-away MailIngested) on NetworkMessageId\n    | project-away NetworkMessageId1, MailTime;\nlet bySender = mail\n    | where Direction == \"Inbound\"\n    // the From and MailFrom domains, once when they are the same\n    | mv-expand MatchedName = set_union(pack_array(SenderFromDomain), pack_array(SenderMailFromDomain)) to typeof(string)\n    | where isnotempty(MatchedName)\n    | extend TimeGenerated = MailTime, Url = \"\", MatchType = \"Sender\"\n    | project-away MailTime;\nlet byRecipient = mail\n    | where Direction == \"Outbound\"\n    | extend MatchedName = tolower(tostring(split(RecipientEmailAddress, \"@\")[1]))\n    | where isnotempty(MatchedName)\n    | extend TimeGenerated = MailTime, Url = \"\", MatchType = \"Recipient\"\n    | project-away MailTime;\nunion byLink, bySender, byRecipient\n// Match the name and each parent (a.b.example.com -> b.example.com -> example.com); a bare TLD is skipped.\n| extend NameLabels = split(trim_end(@\"\\.\", MatchedName), \".\")\n| mv-expand with_itemindex = LabelIndex NameLabel = NameLabels to typeof(string)\n| where LabelIndex < array_length(NameLabels) - 1\n| extend Candidate = strcat_array(array_slice(NameLabels, LabelIndex, -1), \".\")\n| join kind=inner indicators on $left.Candidate == $right.Indicator\n| join kind=leftouter clusters on StixId\n| extend ClusterKey = iff(array_length(ClusterIds) > 0, tostring(array_sort_asc(ClusterIds)[0]), strcat(\"indicator:\", Indicator))\n| extend Direction = iff(isempty(Direction), \"Unknown\", Direction)\n| extend InternalUser = iff(Direction == \"Outbound\", SenderFromAddress, RecipientEmailAddress)\n| summarize FirstSeen = min(TimeGenerated), Urls = make_set_if(Url, isnotempty(Url), 10), Messages = dcount(NetworkMessageId),\n    Delivered = dcountif(NetworkMessageId, DeliveryAction == \"Delivered\"), Senders = make_set(SenderFromAddress, 5), Recipients = make_set(RecipientEmailAddress, 5),\n    Subjects = make_set(Subject, 5)\n    by InternalUser, Direction, MatchType, Indicator, StixId, Classification, MaliciousScore, Freshness, LastObserved,\n       Actors = tostring(ActorLabels), Clusters = tostring(ClusterNames), ClusterKey, TLP\n| extend Url = tostring(Urls[0])\n| extend EmailContext = case(MatchType == \"Sender\", \"inbound email sent from this domain\",\n                             MatchType == \"Recipient\", \"outbound email sent to this domain\",\n                             Direction == \"Intra-org\", \"link in an internal email\",\n                             Direction == \"Outbound\", \"link in an outbound email\",\n                             Direction == \"Inbound\", \"link in an inbound email\", \"link in an email\")\n| extend AlertSeverity = case(Freshness == \"stale\", \"Low\",\n                              MatchType == \"Recipient\", \"High\",\n                              MatchType == \"Link\" and Direction == \"Outbound\", \"Low\",\n                              Freshness == \"fresh\" and Classification has \"IOPA\" and (Delivered > 0 or Direction == \"Intra-org\"), \"High\",\n                              \"Medium\")\n| extend AlertTactics = case(MatchType == \"Link\" and Direction == \"Intra-org\", \"ResourceDevelopment,LateralMovement\",\n                             MatchType == \"Link\" and Direction == \"Outbound\", \"ResourceDevelopment\",\n                             \"Reconnaissance,ResourceDevelopment,InitialAccess\"),\n         AlertTechniques = case(MatchType == \"Link\" and Direction == \"Intra-org\", '[\"T1608\",\"T1534\"]',\n                                MatchType == \"Link\" and Direction == \"Outbound\", '[\"T1586\"]',\n                                MatchType == \"Link\", '[\"T1598\",\"T1583\",\"T1584\",\"T1608\",\"T1566\"]',\n                                '[\"T1598\",\"T1583\",\"T1584\",\"T1566\"]')\n// Alert start = the first matching event (without TimeGenerated, Sentinel uses the start of the query period).\n| extend TimeGenerated = FirstSeen\n",
-        "severity": "Medium",
-        "queryFrequency": "1h",
-        "queryPeriod": "14d",
-        "name": "Malanta - Email containing a Malanta domain or URL"
+        "triggerOperator": "gt"
       }
     }
   ]
