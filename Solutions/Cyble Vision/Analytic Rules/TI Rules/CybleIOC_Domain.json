@@ -14,84 +14,84 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerThreshold": 0,
-        "suppressionDuration": "PT5H",
-        "suppressionEnabled": false,
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "matchingMethod": "Selected",
-            "groupByCustomDetails": [
-              "IndicatorID"
-            ],
-            "enabled": true,
-            "lookbackDuration": "P7D",
-            "groupByEntities": [
-              "DNS"
-            ],
-            "reopenClosedIncident": false
-          }
-        },
-        "subTechniques": [
-          "T1583.001"
-        ],
-        "query": "let lookback = 1h;\nlet iocFilter = dynamic([\"domain-name:value\"]);\nlet known = ThreatIntelIndicators\n    | where TimeGenerated between (ago(14d) .. ago(lookback))\n    | where SourceSystem == \"CybleVisionIOC\"\n    | distinct Id;\nThreatIntelIndicators\n| where TimeGenerated > ago(lookback)\n| where SourceSystem == \"CybleVisionIOC\"\n| where ObservableKey in (iocFilter)\n| summarize arg_max(TimeGenerated, *) by Id\n| where IsActive == true and ValidUntil > now()\n| join kind=leftanti known on Id\n| extend ConfidenceRating = tostring(AdditionalFields.confidenceRating)\n| extend AlertSeverity = case(ConfidenceRating =~ \"high\", \"High\", ConfidenceRating =~ \"medium\", \"Medium\", ConfidenceRating =~ \"low\", \"Low\", \"Informational\")\n| extend IndicatorId      = Id,\n         IocType          = tostring(AdditionalFields.iocType),\n         RiskScore        = Confidence,\n         Sources          = strcat_array(AdditionalFields.sources, \", \"),\n         BehaviourTags    = strcat_array(AdditionalFields.behaviourTags, \", \"),\n         RelatedMalware   = strcat_array(AdditionalFields.relatedMalware, \", \"),\n         ThreatActors     = strcat_array(AdditionalFields.relatedThreatActors, \", \"),\n         TargetCountries  = strcat_array(AdditionalFields.targetCountries, \", \"),\n         TargetIndustries = strcat_array(AdditionalFields.targetIndustries, \", \"),\n         TargetRegions    = strcat_array(AdditionalFields.targetRegions, \", \"),\n         FirstSeen        = todatetime(AdditionalFields.firstSeen),\n         LastSeen         = todatetime(AdditionalFields.lastSeen),\n         MalwareName      = tostring(AdditionalFields.relatedMalware[0])\n// Optional: skip sinkholed domains (no longer attacker-controlled)\n// | where BehaviourTags !has \"sinkholed\"\n| project TimeGenerated, IndicatorId, ObservableKey, ObservableValue, IocType, RiskScore, ConfidenceRating, AlertSeverity,\n          Sources, BehaviourTags, RelatedMalware, MalwareName, ThreatActors, TargetCountries, TargetIndustries, TargetRegions,\n          FirstSeen, LastSeen, ValidUntil\n",
-        "status": "Available",
-        "entityMappings": [
-          {
-            "entityType": "DNS",
-            "fieldMappings": [
-              {
-                "columnName": "ObservableValue",
-                "identifier": "DomainName"
-              }
-            ]
-          },
-          {
-            "entityType": "Malware",
-            "fieldMappings": [
-              {
-                "columnName": "MalwareName",
-                "identifier": "Name"
-              }
-            ]
-          }
-        ],
         "queryFrequency": "1h",
-        "name": "Cyble IOC - Domain",
         "queryPeriod": "14d",
-        "severity": "Medium",
         "tactics": [
           "CommandAndControl",
           "ResourceDevelopment"
         ],
+        "name": "Cyble IOC - Domain",
+        "suppressionEnabled": false,
         "description": "'Creates an incident when Cyble Vision publishes a new malicious domain indicator to the ThreatIntelIndicators table. Repeated ingestions of the same indicator within 14 days do not create new incidents.'\n",
+        "status": "Available",
+        "suppressionDuration": "PT5H",
+        "severity": "Medium",
+        "subTechniques": [
+          "T1583.001"
+        ],
+        "alertDetailsOverride": {
+          "alertDynamicProperties": [],
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDescriptionFormat": "Risk score {{RiskScore}}, confidence {{ConfidenceRating}}, malware {{RelatedMalware}}",
+          "alertDisplayNameFormat": "Cyble IOC - Domain: {{ObservableValue}}"
+        },
         "customDetails": {
-          "IndicatorID": "IndicatorId",
-          "TargetedIndustries": "TargetIndustries",
-          "ConfidenceRating": "ConfidenceRating",
-          "FirstSeen": "FirstSeen",
-          "TargetedRegions": "TargetRegions",
-          "BehaviourTags": "BehaviourTags",
-          "RiskScore": "RiskScore",
           "ThreatActors": "ThreatActors",
+          "LastSeen": "LastSeen",
+          "BehaviourTags": "BehaviourTags",
+          "IndicatorID": "IndicatorId",
+          "TargetedRegions": "TargetRegions",
+          "FirstSeen": "FirstSeen",
+          "ConfidenceRating": "ConfidenceRating",
+          "Sources": "Sources",
           "ValidUntil": "ValidUntil",
           "IocType": "IocType",
+          "TargetedIndustries": "TargetIndustries",
+          "RiskScore": "RiskScore",
           "TargetedCountries": "TargetCountries",
-          "LastSeen": "LastSeen",
-          "Sources": "Sources",
           "RelatedMalwares": "RelatedMalware"
         },
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "DomainName",
+                "columnName": "ObservableValue"
+              }
+            ],
+            "entityType": "DNS"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "MalwareName"
+              }
+            ],
+            "entityType": "Malware"
+          }
+        ],
+        "triggerThreshold": 0,
+        "query": "let lookback = 1h;\nlet iocFilter = dynamic([\"domain-name:value\"]);\nlet known = ThreatIntelIndicators\n    | where TimeGenerated between (ago(14d) .. ago(lookback))\n    | where SourceSystem == \"CybleVisionIOC\"\n    | distinct Id;\nThreatIntelIndicators\n| where TimeGenerated > ago(lookback)\n| where SourceSystem == \"CybleVisionIOC\"\n| where ObservableKey in (iocFilter)\n| summarize arg_max(TimeGenerated, *) by Id\n| where IsActive == true and ValidUntil > now()\n| join kind=leftanti known on Id\n| extend ConfidenceRating = tostring(AdditionalFields.confidenceRating)\n| extend AlertSeverity = case(ConfidenceRating =~ \"high\", \"High\", ConfidenceRating =~ \"medium\", \"Medium\", ConfidenceRating =~ \"low\", \"Low\", \"Informational\")\n| extend IndicatorId      = Id,\n         IocType          = tostring(AdditionalFields.iocType),\n         RiskScore        = Confidence,\n         Sources          = strcat_array(AdditionalFields.sources, \", \"),\n         BehaviourTags    = strcat_array(AdditionalFields.behaviourTags, \", \"),\n         RelatedMalware   = strcat_array(AdditionalFields.relatedMalware, \", \"),\n         ThreatActors     = strcat_array(AdditionalFields.relatedThreatActors, \", \"),\n         TargetCountries  = strcat_array(AdditionalFields.targetCountries, \", \"),\n         TargetIndustries = strcat_array(AdditionalFields.targetIndustries, \", \"),\n         TargetRegions    = strcat_array(AdditionalFields.targetRegions, \", \"),\n         FirstSeen        = todatetime(AdditionalFields.firstSeen),\n         LastSeen         = todatetime(AdditionalFields.lastSeen),\n         MalwareName      = tostring(AdditionalFields.relatedMalware[0])\n// Optional: skip sinkholed domains (no longer attacker-controlled)\n// | where BehaviourTags !has \"sinkholed\"\n| project TimeGenerated, IndicatorId, ObservableKey, ObservableValue, IocType, RiskScore, ConfidenceRating, AlertSeverity,\n          Sources, BehaviourTags, RelatedMalware, MalwareName, ThreatActors, TargetCountries, TargetIndustries, TargetRegions,\n          FirstSeen, LastSeen, ValidUntil\n",
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "groupByCustomDetails": [
+              "IndicatorID"
+            ],
+            "matchingMethod": "Selected",
+            "reopenClosedIncident": false,
+            "groupByEntities": [
+              "DNS"
+            ],
+            "enabled": true,
+            "lookbackDuration": "P7D"
+          }
+        },
+        "triggerOperator": "gt",
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
-        },
-        "alertDetailsOverride": {
-          "alertSeverityColumnName": "AlertSeverity",
-          "alertDynamicProperties": [],
-          "alertDisplayNameFormat": "Cyble IOC - Domain: {{ObservableValue}}",
-          "alertDescriptionFormat": "Risk score {{RiskScore}}, confidence {{ConfidenceRating}}, malware {{RelatedMalware}}"
-        },
-        "triggerOperator": "gt"
+        }
       }
     }
   ]
