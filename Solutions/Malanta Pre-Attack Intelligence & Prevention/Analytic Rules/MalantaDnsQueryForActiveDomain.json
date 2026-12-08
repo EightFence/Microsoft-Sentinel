@@ -14,106 +14,106 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "queryFrequency": "1h",
-        "queryPeriod": "14d",
-        "tactics": [
-          "ResourceDevelopment",
-          "CommandAndControl"
-        ],
-        "description": "'Detects DNS queries (ASIM DNS) for a domain, or a subdomain of a domain, that Malanta flags as attack infrastructure. IoPA (Indicator of Pre-Attack, label IOPA) domains are infrastructure Malanta observed while an adversary was preparing it, before any attack is known; IOC domains are known malicious infrastructure.\nSeverity follows freshness: High for an IOPA domain Malanta observed in the last 30 days, Low for indicators not observed for more than 180 days, Medium otherwise.\nMITRE ATT&CK: every alert carries the pre-attack origin, Acquire or Compromise Infrastructure (T1583/T1584). For an IOC domain (known malicious), the alert also carries Stage Capabilities (T1608) and Application Layer Protocol (T1071, Command and Control).\nIncidents: alerts for domains of the same Malanta cluster are grouped into one incident (custom detail ClusterKey; an indicator without a cluster groups by itself), so the incident shows every host and domain involved. The addresses the domain resolved to in your DNS logs are attached as IP entities.\nInvestigation: check which process or user on the host made the query, whether the host connected to the resolved address, and the indicator's clusters and source-provided actor labels in the custom details. Actor labels are Malanta source labels, not an attribution of this event. Contact with the domain is not by itself proof of command and control.'\n",
-        "status": "Available",
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "lookbackDuration": "P1D",
+            "enabled": true,
+            "groupByCustomDetails": [
+              "ClusterKey"
+            ],
+            "reopenClosedIncident": false,
+            "matchingMethod": "Selected"
+          }
+        },
         "query": "let telemetryWindow = 1h;\n// Events are matched by when they reached the workspace (ingestion_time()), so one logged late is still matched, once;\n// TimeGenerated only bounds the scan to events up to <ingestionDelay> late.\nlet ingestionDelay = 1h;\nlet excludeStale = false;\n// Indicator values are normalized like MalantaIndicators: lowercase, no trailing dot, IPv4-mapped IPv6 (how Defender\n// for Endpoint logs IPv4 on dual-stack sockets) as IPv4, other IPv6 expanded.\nlet normalize = (v:string) {\n    let s = replace_regex(tolower(trim_end(@\"\\.\", trim(@\"\\s\", v))), @\"^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$\", @\"\\1\");\n    iff(s contains \":\", tostring(parse_ipv6(s)), s)\n};\nlet allow = _GetWatchlist('MalantaAllowlist')\n    | where isempty(tostring(column_ifexists('ExpiresOn', ''))) or todatetime(tostring(column_ifexists('ExpiresOn', ''))) > now()\n    | project Allowed = normalize(tostring(column_ifexists('Indicator', '')));\nlet indicators = MalantaIndicators(14d)\n    | where Active and ObservableType == \"domain\"\n    | where not(excludeStale and Freshness == \"stale\")\n    | where NormalizedObservable !in (allow)\n    | project Indicator = NormalizedObservable, StixId, Classification, MaliciousScore, Freshness, LastObserved, ActorLabels, TLP;\nlet clusters = MalantaClusterMembership(14d)\n    | where MembershipActive\n    | summarize ClusterIds = make_set(ClusterId, 20), ClusterNames = make_set(ClusterName, 20) by StixId = IndicatorStixId;\n_Im_Dns(starttime = ago(telemetryWindow + ingestionDelay), endtime = now())\n| where ingestion_time() > ago(telemetryWindow)\n| where isnotempty(DnsQuery)\n| extend QueryName = trim_end(@\"\\.\", tolower(DnsQuery))\n// Match the name and each parent (a.b.example.com -> b.example.com -> example.com); a bare TLD is skipped.\n| extend NameLabels = split(QueryName, \".\")\n| mv-expand with_itemindex = LabelIndex NameLabel = NameLabels to typeof(string)\n| where LabelIndex < array_length(NameLabels) - 1\n| extend Candidate = strcat_array(array_slice(NameLabels, LabelIndex, -1), \".\")\n| join kind=inner indicators on $left.Candidate == $right.Indicator\n| join kind=leftouter clusters on StixId\n| extend ClusterKey = iff(array_length(ClusterIds) > 0, tostring(array_sort_asc(ClusterIds)[0]), strcat(\"indicator:\", Indicator)),\n         // answers other than sinkholes (0.0.0.0, 127.0.0.1 would link unrelated incidents through one IP entity)\n         ResolvedIps = set_difference(extract_all(@\"((?:\\d{1,3}\\.){3}\\d{1,3})\", tostring(column_ifexists(\"DnsResponseName\", \"\"))),\n                                      dynamic([\"0.0.0.0\", \"127.0.0.1\"]))\n| summarize FirstQueried = min(TimeGenerated), LastQueried = max(TimeGenerated), QueryCount = count(), Queries = make_set(DnsQuery, 10),\n    ResolvedIpSet = make_set(ResolvedIps, 10)\n    by SrcIpAddr, SrcHostname, Indicator, StixId, Classification, MaliciousScore, Freshness, LastObserved,\n       Actors = tostring(ActorLabels), Clusters = tostring(ClusterNames), ClusterIds = tostring(ClusterIds), ClusterKey, TLP\n| extend ResolvedIp1 = tostring(ResolvedIpSet[0]), ResolvedIp2 = tostring(ResolvedIpSet[1]), ResolvedIps = tostring(ResolvedIpSet)\n| extend AlertSeverity = case(Freshness == \"fresh\" and Classification has \"IOPA\", \"High\", Freshness == \"stale\", \"Low\", \"Medium\")\n| extend AlertTactics = iff(Classification has \"IOC\", \"ResourceDevelopment,CommandAndControl\", \"ResourceDevelopment\"),\n         AlertTechniques = iff(Classification has \"IOC\", '[\"T1583\",\"T1584\",\"T1608\",\"T1071\"]', '[\"T1583\",\"T1584\"]')\n// Alert start = the first matching event (without TimeGenerated, Sentinel uses the start of the query period).\n| extend TimeGenerated = FirstQueried\n",
-        "severity": "Medium",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "columnName": "SrcHostname",
+                "identifier": "HostName"
+              }
+            ]
+          },
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "columnName": "SrcIpAddr",
+                "identifier": "Address"
+              }
+            ]
+          },
+          {
+            "entityType": "DNS",
+            "fieldMappings": [
+              {
+                "columnName": "Indicator",
+                "identifier": "DomainName"
+              }
+            ]
+          },
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "columnName": "ResolvedIp1",
+                "identifier": "Address"
+              }
+            ]
+          },
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "columnName": "ResolvedIp2",
+                "identifier": "Address"
+              }
+            ]
+          }
+        ],
         "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{SrcIpAddr}} queried {{Indicator}}, a Malanta {{Classification}} domain. Freshness, score, clusters and actor labels are in the custom details.",
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDisplayNameFormat": "Malanta {{Classification}} domain {{Indicator}} queried from {{SrcIpAddr}}",
           "alertDynamicProperties": [
             {
               "value": "AlertTechniques",
               "alertProperty": "Techniques"
             }
           ],
-          "alertSeverityColumnName": "AlertSeverity",
-          "alertDescriptionFormat": "{{SrcIpAddr}} queried {{Indicator}}, a Malanta {{Classification}} domain. Freshness, score, clusters and actor labels are in the custom details.",
-          "alertTacticsColumnName": "AlertTactics",
-          "alertDisplayNameFormat": "Malanta {{Classification}} domain {{Indicator}} queried from {{SrcIpAddr}}"
+          "alertTacticsColumnName": "AlertTactics"
         },
-        "entityMappings": [
-          {
-            "fieldMappings": [
-              {
-                "identifier": "HostName",
-                "columnName": "SrcHostname"
-              }
-            ],
-            "entityType": "Host"
-          },
-          {
-            "fieldMappings": [
-              {
-                "identifier": "Address",
-                "columnName": "SrcIpAddr"
-              }
-            ],
-            "entityType": "IP"
-          },
-          {
-            "fieldMappings": [
-              {
-                "identifier": "DomainName",
-                "columnName": "Indicator"
-              }
-            ],
-            "entityType": "DNS"
-          },
-          {
-            "fieldMappings": [
-              {
-                "identifier": "Address",
-                "columnName": "ResolvedIp1"
-              }
-            ],
-            "entityType": "IP"
-          },
-          {
-            "fieldMappings": [
-              {
-                "identifier": "Address",
-                "columnName": "ResolvedIp2"
-              }
-            ],
-            "entityType": "IP"
-          }
-        ],
-        "triggerThreshold": 0,
+        "queryPeriod": "14d",
         "customDetails": {
-          "ActorLabels": "Actors",
-          "IndicatorId": "StixId",
+          "Freshness": "Freshness",
           "ResolvedIps": "ResolvedIps",
-          "MaliciousScore": "MaliciousScore",
-          "ClusterKey": "ClusterKey",
           "Classification": "Classification",
           "TLP": "TLP",
+          "IndicatorId": "StixId",
           "Clusters": "Clusters",
+          "MaliciousScore": "MaliciousScore",
           "LastObserved": "LastObserved",
-          "ClusterIds": "ClusterIds",
-          "Freshness": "Freshness"
+          "ClusterKey": "ClusterKey",
+          "ActorLabels": "Actors",
+          "ClusterIds": "ClusterIds"
         },
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "lookbackDuration": "P1D",
-            "groupByCustomDetails": [
-              "ClusterKey"
-            ],
-            "enabled": true,
-            "reopenClosedIncident": false,
-            "matchingMethod": "Selected"
-          }
-        },
-        "name": "Malanta - DNS query for an active Malanta domain",
+        "status": "Available",
+        "tactics": [
+          "ResourceDevelopment",
+          "CommandAndControl"
+        ],
         "triggerOperator": "gt",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        }
+        "triggerThreshold": 0,
+        "name": "Malanta - DNS query for an active Malanta domain",
+        "queryFrequency": "1h",
+        "severity": "Medium",
+        "description": "'Detects DNS queries (ASIM DNS) for a domain, or a subdomain of a domain, that Malanta flags as attack infrastructure. IoPA (Indicator of Pre-Attack, label IOPA) domains are infrastructure Malanta observed while an adversary was preparing it, before any attack is known; IOC domains are known malicious infrastructure.\nSeverity follows freshness: High for an IOPA domain Malanta observed in the last 30 days, Low for indicators not observed for more than 180 days, Medium otherwise.\nMITRE ATT&CK: every alert carries the pre-attack origin, Acquire or Compromise Infrastructure (T1583/T1584). For an IOC domain (known malicious), the alert also carries Stage Capabilities (T1608) and Application Layer Protocol (T1071, Command and Control).\nIncidents: alerts for domains of the same Malanta cluster are grouped into one incident (custom detail ClusterKey; an indicator without a cluster groups by itself), so the incident shows every host and domain involved. The addresses the domain resolved to in your DNS logs are attached as IP entities.\nInvestigation: check which process or user on the host made the query, whether the host connected to the resolved address, and the indicator's clusters and source-provided actor labels in the custom details. Actor labels are Malanta source labels, not an attribution of this event. Contact with the domain is not by itself proof of command and control.'\n"
       }
     }
   ]

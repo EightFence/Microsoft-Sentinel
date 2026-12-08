@@ -14,57 +14,57 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "queryFrequency": "1h",
-        "queryPeriod": "14d",
-        "tactics": [
-          "InitialAccess",
-          "CredentialAccess"
-        ],
-        "name": "XposedOrNot - New Breach Exposure Detected",
-        "suppressionDuration": "1h",
         "suppressionEnabled": false,
-        "description": "'Creates an incident when XposedOrNot reports a breach exposure that was not previously seen for a monitored domain.\nThe first sync of each domain is treated as a baseline, so historical breaches of a newly verified domain do not raise incidents.\nBreaches added to XposedOrNot in the last 7 days are always reported, so the first breach of a previously clean domain is not missed.'\n",
         "query": "let lookback = 14d;\nlet window = 1h;\nlet baselineGrace = 30m;\nlet recentBreach = 7d;\nlet Exposures = XposedOrNotExposures_CL\n    | where TimeGenerated > ago(lookback)\n    | extend IngestedAt = ingestion_time()\n    | summarize FirstSeen = min(IngestedAt) by Domain, Email, BreachName;\nlet DomainBaseline = Exposures\n    | summarize DomainFirstSeen = min(FirstSeen) by Domain;\nlet Catalog = XposedOrNotBreachCatalog_CL\n    | where TimeGenerated > ago(lookback)\n    | summarize arg_max(TimeGenerated, BreachedDate, AddedDate, PasswordRisk, ExposedData, ExposedRecords) by BreachName\n    | project-away TimeGenerated;\nExposures\n| where FirstSeen > ago(window)\n| join kind=inner DomainBaseline on Domain\n| join kind=leftouter Catalog on BreachName\n| where FirstSeen > DomainFirstSeen + baselineGrace or AddedDate > ago(recentBreach)\n| extend PasswordRisk = iff(isempty(PasswordRisk), \"unknown\", PasswordRisk)\n| extend ExposedDataTypes = strcat_array(ExposedData, \"; \")\n| summarize\n    TimeGenerated = max(FirstSeen),\n    ExposedEmailCount = dcount(Email),\n    ExposedEmails = strcat_array(make_set(Email, 25), \", \")\n    by Domain, BreachName, BreachedDate, AddedDate, PasswordRisk, ExposedDataTypes, ExposedRecords\n| extend Severity = iff(PasswordRisk in (\"plaintext\", \"easytocrack\"), \"High\", \"Medium\")\n| project TimeGenerated, Domain, BreachName, BreachedDate, AddedDate, PasswordRisk, Severity, ExposedEmailCount, ExposedEmails, ExposedDataTypes, ExposedRecords\n",
-        "severity": "Medium",
-        "alertDetailsOverride": {
-          "alertSeverityColumnName": "Severity",
-          "alertDescriptionFormat": "{{ExposedEmailCount}} email addresses on {{Domain}} were found in the {{BreachName}} breach. See the alert custom details for the password risk.",
-          "alertDisplayNameFormat": "New breach exposure: {{BreachName}} affects {{Domain}}"
+        "suppressionDuration": "1h",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
         },
         "entityMappings": [
           {
+            "entityType": "DNS",
             "fieldMappings": [
               {
-                "identifier": "DomainName",
-                "columnName": "Domain"
+                "columnName": "Domain",
+                "identifier": "DomainName"
               }
-            ],
-            "entityType": "DNS"
+            ]
           }
         ],
-        "triggerThreshold": 0,
-        "customDetails": {
-          "ExposedEmailCount": "ExposedEmailCount",
-          "PasswordRisk": "PasswordRisk",
-          "BreachedDate": "BreachedDate",
-          "BreachName": "BreachName"
-        },
         "incidentConfiguration": {
           "createIncident": true,
           "groupingConfiguration": {
             "lookbackDuration": "P1D",
+            "enabled": true,
             "groupByCustomDetails": [
               "BreachName"
             ],
-            "enabled": true,
             "reopenClosedIncident": false,
             "matchingMethod": "Selected"
           }
         },
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{ExposedEmailCount}} email addresses on {{Domain}} were found in the {{BreachName}} breach. See the alert custom details for the password risk.",
+          "alertSeverityColumnName": "Severity",
+          "alertDisplayNameFormat": "New breach exposure: {{BreachName}} affects {{Domain}}"
+        },
+        "queryPeriod": "14d",
+        "customDetails": {
+          "PasswordRisk": "PasswordRisk",
+          "BreachedDate": "BreachedDate",
+          "ExposedEmailCount": "ExposedEmailCount",
+          "BreachName": "BreachName"
+        },
+        "tactics": [
+          "InitialAccess",
+          "CredentialAccess"
+        ],
         "triggerOperator": "gt",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        }
+        "triggerThreshold": 0,
+        "name": "XposedOrNot - New Breach Exposure Detected",
+        "queryFrequency": "1h",
+        "severity": "Medium",
+        "description": "'Creates an incident when XposedOrNot reports a breach exposure that was not previously seen for a monitored domain.\nThe first sync of each domain is treated as a baseline, so historical breaches of a newly verified domain do not raise incidents.\nBreaches added to XposedOrNot in the last 7 days are always reported, so the first breach of a previously clean domain is not missed.'\n"
       }
     }
   ]

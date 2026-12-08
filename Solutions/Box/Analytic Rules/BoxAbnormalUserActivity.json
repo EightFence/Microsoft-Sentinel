@@ -14,29 +14,29 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "queryFrequency": "1h",
+        "query": "let lookback = 14d;\nlet recent = 1h;\nlet min_events = 50;\nlet stdev_factor = 3;\nBoxEvents\n| where EventEndTime between (ago(lookback) .. now())\n| where isnotempty(SrcUserUpn)\n// hourly buckets are aligned to the run time, so the newest bucket is the last hour\n| summarize Events = count(), SrcUserName = take_any(SrcUserName) by SrcUserUpn, Hour = bin_at(EventEndTime, recent, now())\n| extend IsLastHour = Hour >= ago(recent)\n// the baseline is the average over the earlier hours in which the user was active\n| summarize EventsLastHour = sumif(Events, IsLastHour),\n            BaselineHours = countif(not(IsLastHour)),\n            BaselineAvg = avgif(Events, not(IsLastHour)),\n            BaselineStdev = stdevif(Events, not(IsLastHour)),\n            SrcUserName = take_any(SrcUserName)\n            by SrcUserUpn\n// no earlier activity means no baseline, and one earlier hour has no spread, so use zero for both\n| extend BaselineAvg = iff(BaselineHours == 0, 0.0, BaselineAvg),\n         BaselineStdev = iff(BaselineHours < 2, 0.0, BaselineStdev)\n| where EventsLastHour >= min_events and EventsLastHour > BaselineAvg + stdev_factor * BaselineStdev\n| project SrcUserUpn, SrcUserName, EventsLastHour, BaselineAvg = round(BaselineAvg, 2), BaselineStdev = round(BaselineStdev, 2), BaselineHours\n| extend AccountCustomEntity = SrcUserUpn\n",
+        "entityMappings": [
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "columnName": "AccountCustomEntity",
+                "identifier": "FullName"
+              }
+            ]
+          }
+        ],
         "queryPeriod": "14d",
+        "status": "Available",
         "tactics": [
           "Collection"
         ],
-        "description": "'Detects spikes (deviations from avarage) in user activity.'\n",
-        "status": "Available",
-        "query": "let lbperiod_start = 14d;\nlet lbperiod_end = 24h;\nlet user_actions_1 = BoxEvents\n| where EventEndTime between (ago(lbperiod_start) .. ago(lbperiod_end))\n| summarize TotalEvents = count() by SourceName\n| project TotalEvents, User = SourceName;\nlet user_actions_2 = BoxEvents\n| where EventEndTime between (ago(lbperiod_start) .. ago(lbperiod_end))\n| summarize TotalEvents = count() by SrcUserName\n| project TotalEvents, User = SrcUserName;\nlet TotalActions = (union user_actions_1, user_actions_2)\n| summarize TotalEvents = count() by User\n| extend EventsPerDay = TotalEvents / 29\n| extend k = 1;\nlet actions1_last_h = BoxEvents\n| summarize TotalEventsH = count() by SourceName\n| project TotalEventsH, User = SourceName;\nlet actions2_last_h = BoxEvents\n| summarize TotalEventsH = count() by SourceName\n| project TotalEventsH, User = SourceName;\nlet TotalActionsLastHour = (union actions1_last_h, actions2_last_h)\n| summarize TotalEventsH = sum(TotalEventsH) by User\n| extend k = 1;\nTotalActions\n| join (TotalActionsLastHour) on k\n| where EventsPerDay > TotalEventsH\n| project User\n| extend AccountCustomEntity = User\n",
-        "severity": "Medium",
-        "entityMappings": [
-          {
-            "fieldMappings": [
-              {
-                "identifier": "FullName",
-                "columnName": "AccountCustomEntity"
-              }
-            ],
-            "entityType": "Account"
-          }
-        ],
+        "triggerOperator": "gt",
         "triggerThreshold": 0,
-        "name": "Box - Abmormal user activity",
-        "triggerOperator": "gt"
+        "name": "Box - Abnormal user activity",
+        "queryFrequency": "1h",
+        "severity": "Medium",
+        "description": "'Identifies users whose Box activity in the last hour is well above their own hourly average over the previous 14 days.'\n"
       }
     }
   ]
