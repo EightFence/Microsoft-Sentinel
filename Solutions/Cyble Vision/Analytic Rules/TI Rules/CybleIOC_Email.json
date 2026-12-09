@@ -14,12 +14,42 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "suppressionEnabled": false,
-        "query": "let lookback = 1h;\nlet iocFilter = dynamic([\"email-addr:value\"]);\nlet known = ThreatIntelIndicators\n    | where TimeGenerated between (ago(14d) .. ago(lookback))\n    | where SourceSystem == \"CybleVisionIOC\"\n    | distinct Id;\nThreatIntelIndicators\n| where TimeGenerated > ago(lookback)\n| where SourceSystem == \"CybleVisionIOC\"\n| where ObservableKey in (iocFilter)\n| summarize arg_max(TimeGenerated, *) by Id\n| where IsActive == true and ValidUntil > now()\n| join kind=leftanti known on Id\n| extend ConfidenceRating = tostring(AdditionalFields.confidenceRating)\n| extend AlertSeverity = case(ConfidenceRating =~ \"high\", \"High\", ConfidenceRating =~ \"medium\", \"Medium\", ConfidenceRating =~ \"low\", \"Low\", \"Informational\")\n| extend IndicatorId      = Id,\n         IocType          = tostring(AdditionalFields.iocType),\n         RiskScore        = Confidence,\n         Sources          = strcat_array(AdditionalFields.sources, \", \"),\n         BehaviourTags    = strcat_array(AdditionalFields.behaviourTags, \", \"),\n         RelatedMalware   = strcat_array(AdditionalFields.relatedMalware, \", \"),\n         ThreatActors     = strcat_array(AdditionalFields.relatedThreatActors, \", \"),\n         TargetCountries  = strcat_array(AdditionalFields.targetCountries, \", \"),\n         TargetIndustries = strcat_array(AdditionalFields.targetIndustries, \", \"),\n         TargetRegions    = strcat_array(AdditionalFields.targetRegions, \", \"),\n         FirstSeen        = todatetime(AdditionalFields.firstSeen),\n         LastSeen         = todatetime(AdditionalFields.lastSeen),\n         MalwareName      = tostring(AdditionalFields.relatedMalware[0])\n| project TimeGenerated, IndicatorId, ObservableKey, ObservableValue, IocType, RiskScore, ConfidenceRating, AlertSeverity,\n          Sources, BehaviourTags, RelatedMalware, MalwareName, ThreatActors, TargetCountries, TargetIndustries, TargetRegions,\n          FirstSeen, LastSeen, ValidUntil\n",
-        "suppressionDuration": "PT5H",
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
+        "query": "let lookback = 1h;\nlet iocFilter = dynamic([\"email-addr:value\"]);\nlet known = ThreatIntelIndicators\n    | where TimeGenerated between (ago(14d) .. ago(lookback))\n    | where SourceSystem == \"CybleVisionIOC\"\n    | distinct Id;\nThreatIntelIndicators\n| where TimeGenerated > ago(lookback)\n| where SourceSystem == \"CybleVisionIOC\"\n| where ObservableKey in (iocFilter)\n| summarize arg_max(TimeGenerated, *) by Id\n| where IsActive == true and ValidUntil > now()\n| join kind=leftanti known on Id\n| extend ConfidenceRating = tostring(AdditionalFields.confidenceRating)\n| extend AlertSeverity = case(ConfidenceRating =~ \"high\", \"High\", ConfidenceRating =~ \"medium\", \"Medium\", ConfidenceRating =~ \"low\", \"Low\", \"Informational\")\n| extend IndicatorId      = Id,\n         IocType          = tostring(AdditionalFields.iocType),\n         RiskScore        = Confidence,\n         Sources          = strcat_array(AdditionalFields.sources, \", \"),\n         BehaviourTags    = strcat_array(AdditionalFields.behaviourTags, \", \"),\n         RelatedMalware   = strcat_array(AdditionalFields.relatedMalware, \", \"),\n         ThreatActors     = strcat_array(AdditionalFields.relatedThreatActors, \", \"),\n         TargetCountries  = strcat_array(AdditionalFields.targetCountries, \", \"),\n         TargetIndustries = strcat_array(AdditionalFields.targetIndustries, \", \"),\n         TargetRegions    = strcat_array(AdditionalFields.targetRegions, \", \"),\n         FirstSeen        = todatetime(AdditionalFields.firstSeen),\n         LastSeen         = todatetime(AdditionalFields.lastSeen),\n         MalwareName      = tostring(AdditionalFields.relatedMalware[0])\n| project TimeGenerated, IndicatorId, ObservableKey, ObservableValue, IocType, RiskScore, ConfidenceRating, AlertSeverity,\n          Sources, BehaviourTags, RelatedMalware, MalwareName, ThreatActors, TargetCountries, TargetIndustries, TargetRegions,\n          FirstSeen, LastSeen, ValidUntil\n",
+        "suppressionDuration": "PT5H",
+        "queryPeriod": "14d",
+        "triggerOperator": "gt",
+        "triggerThreshold": 0,
+        "status": "Available",
+        "queryFrequency": "1h",
+        "customDetails": {
+          "TargetedIndustries": "TargetIndustries",
+          "IndicatorID": "IndicatorId",
+          "IocType": "IocType",
+          "BehaviourTags": "BehaviourTags",
+          "ThreatActors": "ThreatActors",
+          "RelatedMalwares": "RelatedMalware",
+          "LastSeen": "LastSeen",
+          "ValidUntil": "ValidUntil",
+          "TargetedRegions": "TargetRegions",
+          "TargetedCountries": "TargetCountries",
+          "RiskScore": "RiskScore",
+          "ConfidenceRating": "ConfidenceRating",
+          "Sources": "Sources",
+          "FirstSeen": "FirstSeen"
+        },
+        "severity": "Medium",
+        "description": "'Creates an incident when Cyble Vision publishes a new malicious email address indicator to the ThreatIntelIndicators table. Repeated ingestions of the same indicator within 14 days do not create new incidents.'\n",
+        "suppressionEnabled": false,
+        "alertDetailsOverride": {
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDisplayNameFormat": "Cyble IOC - Email: {{ObservableValue}}",
+          "alertDescriptionFormat": "Risk score {{RiskScore}}, confidence {{ConfidenceRating}}, malware {{RelatedMalware}}",
+          "alertDynamicProperties": []
+        },
+        "name": "Cyble IOC - Email",
         "entityMappings": [
           {
             "entityType": "Mailbox",
@@ -44,54 +74,24 @@
           "T1566.001",
           "T1566.002"
         ],
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "groupByCustomDetails": [
-              "IndicatorID"
-            ],
-            "lookbackDuration": "P7D",
-            "groupByEntities": [
-              "Mailbox"
-            ],
-            "enabled": true,
-            "reopenClosedIncident": false,
-            "matchingMethod": "Selected"
-          }
-        },
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "Risk score {{RiskScore}}, confidence {{ConfidenceRating}}, malware {{RelatedMalware}}",
-          "alertSeverityColumnName": "AlertSeverity",
-          "alertDisplayNameFormat": "Cyble IOC - Email: {{ObservableValue}}",
-          "alertDynamicProperties": []
-        },
-        "queryPeriod": "14d",
-        "customDetails": {
-          "ValidUntil": "ValidUntil",
-          "BehaviourTags": "BehaviourTags",
-          "IocType": "IocType",
-          "RiskScore": "RiskScore",
-          "LastSeen": "LastSeen",
-          "FirstSeen": "FirstSeen",
-          "TargetedIndustries": "TargetIndustries",
-          "ConfidenceRating": "ConfidenceRating",
-          "TargetedRegions": "TargetRegions",
-          "RelatedMalwares": "RelatedMalware",
-          "Sources": "Sources",
-          "IndicatorID": "IndicatorId",
-          "ThreatActors": "ThreatActors",
-          "TargetedCountries": "TargetCountries"
-        },
-        "description": "'Creates an incident when Cyble Vision publishes a new malicious email address indicator to the ThreatIntelIndicators table. Repeated ingestions of the same indicator within 14 days do not create new incidents.'\n",
-        "status": "Available",
         "tactics": [
           "InitialAccess"
         ],
-        "triggerOperator": "gt",
-        "triggerThreshold": 0,
-        "name": "Cyble IOC - Email",
-        "queryFrequency": "1h",
-        "severity": "Medium"
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "reopenClosedIncident": false,
+            "enabled": true,
+            "lookbackDuration": "P7D",
+            "groupByCustomDetails": [
+              "IndicatorID"
+            ],
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Mailbox"
+            ]
+          }
+        }
       }
     }
   ]
