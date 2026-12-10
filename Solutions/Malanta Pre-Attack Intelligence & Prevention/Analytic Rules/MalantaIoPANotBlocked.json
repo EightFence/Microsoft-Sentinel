@@ -14,60 +14,60 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "queryFrequency": "1h",
+        "severity": "Medium",
+        "queryPeriod": "14d",
         "customDetails": {
-          "IndicatorId": "StixId",
           "FirstContactAlert": "FirstContactAlert",
-          "Freshness": "Freshness",
           "Indicator": "Indicator",
+          "IndicatorId": "StixId",
+          "Freshness": "Freshness",
           "HoursWithoutBlock": "HoursWithoutBlock",
           "DaysSinceObserved": "DaysSinceObserved"
         },
-        "query": "let target = 24h;\nlet lookback = 14d;\n// alerts in incidents an analyst closed as false or benign positive\nlet dismissed = SecurityIncident\n    | where TimeGenerated > ago(lookback)\n    | summarize arg_max(LastModifiedTime, Status, Classification, AlertIds) by IncidentNumber\n    | where Status == \"Closed\" and Classification in (\"FalsePositive\", \"BenignPositive\")\n    | mv-expand AlertId = AlertIds to typeof(string)\n    | distinct AlertId;\n// indicators blocked by the response playbook: its latest live action is a Defender for Endpoint indicator with action\n// Block that hasn't expired (Audit and Warn don't stop the connection; Defender indicators can outlive the 14-day alert\n// window, so the audit is read further back)\nlet blocked = union isfuzzy=true\n    (MalantaPlaybookAudit_CL | where TimeGenerated > ago(400d)\n        | where DryRun == false and ((Action == \"mde-create\" and Result == \"created\") or Action == \"mde-delete\")\n        | summarize arg_max(TimeGenerated, Action, ExpiresOn, Detail) by Indicator = tolower(Entity)\n        | where Action == \"mde-create\" and tostring(Detail.mdeAction) == \"Block\" and (isnull(ExpiresOn) or ExpiresOn > now())\n        | project Indicator),\n    (datatable(Indicator:string)[]);\n// indicators this rule already reported, so a later run doesn't report them again\nlet reported = SecurityAlert\n    | where TimeGenerated > ago(lookback)\n    | where AlertName startswith \"Malanta\" and AlertName has \"not blocked within\"\n    | extend Details = todynamic(tostring(todynamic(ExtendedProperties)[\"Custom Details\"]))\n    | distinct StixId = tostring(Details.IndicatorId[0]);\nSecurityAlert\n| where TimeGenerated > ago(lookback)\n| where AlertName startswith \"Malanta\" and AlertName !has \"not blocked within\"\n| where SystemAlertId !in (dismissed)\n| extend Details = todynamic(tostring(todynamic(ExtendedProperties)[\"Custom Details\"]))\n| extend StixId = tostring(Details.IndicatorId[0]), Classification = tostring(Details.Classification[0])\n| where Classification == \"IOPA\" and isnotempty(StixId)\n// SecurityAlert has a row per alert status change, so alerts are counted by id\n| summarize FirstContactAlert = min(TimeGenerated), Alerts = dcount(SystemAlertId), AlertNames = make_set(AlertName, 5) by StixId\n// checked once the first alert is 24 hours old; the 6-hour margin covers a delayed or skipped run, and \"reported\"\n// keeps each indicator to one alert\n| where FirstContactAlert between (ago(target + 6h) .. ago(target))\n| where StixId !in (reported)\n| join kind=inner (MalantaIndicators() | project StixId, Indicator = NormalizedObservable, ObservableType, Freshness, FirstObserved) on StixId\n| join kind=leftanti blocked on Indicator\n| extend HoursWithoutBlock = round(datetime_diff('minute', now(), FirstContactAlert) / 60.0, 1),\n    DaysSinceObserved = datetime_diff('day', now(), FirstObserved),\n    Domain = iff(ObservableType == \"domain\", Indicator, \"\"),\n    IpAddress = iff(ObservableType in (\"ipv4\", \"ipv6\"), Indicator, \"\")\n| project FirstContactAlert, Indicator, ObservableType, Freshness, FirstObserved, DaysSinceObserved, HoursWithoutBlock, Alerts, AlertNames,\n    StixId, Domain, IpAddress\n// Alert start = the first matching event (without TimeGenerated, Sentinel uses the start of the query period).\n| extend TimeGenerated = FirstContactAlert\n",
-        "queryPeriod": "14d",
-        "triggerOperator": "gt",
-        "triggerThreshold": 0,
-        "status": "Available",
-        "queryFrequency": "1h",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
-        "severity": "Medium",
-        "description": "'Preemption check for Mean Time to Preempt (MTTP). Raises an alert when a Malanta analytics rule first matched an IoPA (Indicator of Pre-Attack, label IOPA) in your logs 24 hours ago and the Malanta-PreventiveResponse-MDE playbook has not blocked it since: no live Microsoft Defender for Endpoint indicator with action Block (dry runs, and Audit or Warn indicators, don't count). Indicators whose alerts are in incidents closed as false or benign positive are left out. The alerts of one day are grouped into one incident.\nThe workbook's Outcomes tab reports MTTP: the time from Malanta's first observation of an indicator to its Defender block.\nInvestigation: review the open Malanta incidents for the listed indicators, then approve the block (tag Malanta-ApproveBlock) or close them with a classification. While the response playbook is in Recommend mode or dry run, or its MdeAction isn't Block, it never blocks, so every IoPA contact appears here.'\n",
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "Malanta first matched {{Indicator}} in your logs {{HoursWithoutBlock}} hours ago and no Defender for Endpoint indicator was created for it. Malanta first observed it {{DaysSinceObserved}} days ago.",
-          "alertDisplayNameFormat": "Malanta IoPA {{Indicator}} not blocked within 24 hours of first contact"
-        },
-        "name": "Malanta - IoPA contact not blocked within 24 hours",
         "entityMappings": [
           {
-            "entityType": "DNS",
             "fieldMappings": [
               {
                 "columnName": "Domain",
                 "identifier": "DomainName"
               }
-            ]
+            ],
+            "entityType": "DNS"
           },
           {
-            "entityType": "IP",
             "fieldMappings": [
               {
                 "columnName": "IpAddress",
                 "identifier": "Address"
               }
-            ]
+            ],
+            "entityType": "IP"
           }
         ],
+        "triggerThreshold": 0,
+        "description": "'Preemption check for Mean Time to Preempt (MTTP). Raises an alert when a Malanta analytics rule first matched an IoPA (Indicator of Pre-Attack, label IOPA) in your logs 24 hours ago and the Malanta-PreventiveResponse-MDE playbook has not blocked it since: no live Microsoft Defender for Endpoint indicator with action Block (dry runs, and Audit or Warn indicators, don't count). Indicators whose alerts are in incidents closed as false or benign positive are left out. The alerts of one day are grouped into one incident.\nThe workbook's Outcomes tab reports MTTP: the time from Malanta's first observation of an indicator to its Defender block.\nInvestigation: review the open Malanta incidents for the listed indicators, then approve the block (tag Malanta-ApproveBlock) or close them with a classification. While the response playbook is in Recommend mode or dry run, or its MdeAction isn't Block, it never blocks, so every IoPA contact appears here.'\n",
+        "status": "Available",
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Malanta IoPA {{Indicator}} not blocked within 24 hours of first contact",
+          "alertDescriptionFormat": "Malanta first matched {{Indicator}} in your logs {{HoursWithoutBlock}} hours ago and no Defender for Endpoint indicator was created for it. Malanta first observed it {{DaysSinceObserved}} days ago."
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
         "tactics": [],
+        "triggerOperator": "gt",
         "incidentConfiguration": {
           "createIncident": true,
           "groupingConfiguration": {
             "matchingMethod": "AnyAlert",
-            "lookbackDuration": "P1D",
             "reopenClosedIncident": false,
-            "enabled": true
+            "enabled": true,
+            "lookbackDuration": "P1D"
           }
-        }
+        },
+        "name": "Malanta - IoPA contact not blocked within 24 hours",
+        "query": "let target = 24h;\nlet lookback = 14d;\n// alerts in incidents an analyst closed as false or benign positive\nlet dismissed = SecurityIncident\n    | where TimeGenerated > ago(lookback)\n    | summarize arg_max(LastModifiedTime, Status, Classification, AlertIds) by IncidentNumber\n    | where Status == \"Closed\" and Classification in (\"FalsePositive\", \"BenignPositive\")\n    | mv-expand AlertId = AlertIds to typeof(string)\n    | distinct AlertId;\n// indicators blocked by the response playbook: its latest live action is a Defender for Endpoint indicator with action\n// Block that hasn't expired (Audit and Warn don't stop the connection; Defender indicators can outlive the 14-day alert\n// window, so the audit is read further back)\nlet blocked = union isfuzzy=true\n    (MalantaPlaybookAudit_CL | where TimeGenerated > ago(400d)\n        | where DryRun == false and ((Action == \"mde-create\" and Result == \"created\") or Action == \"mde-delete\")\n        | summarize arg_max(TimeGenerated, Action, ExpiresOn, Detail) by Indicator = tolower(Entity)\n        | where Action == \"mde-create\" and tostring(Detail.mdeAction) == \"Block\" and (isnull(ExpiresOn) or ExpiresOn > now())\n        | project Indicator),\n    (datatable(Indicator:string)[]);\n// indicators this rule already reported, so a later run doesn't report them again\nlet reported = SecurityAlert\n    | where TimeGenerated > ago(lookback)\n    | where AlertName startswith \"Malanta\" and AlertName has \"not blocked within\"\n    | extend Details = todynamic(tostring(todynamic(ExtendedProperties)[\"Custom Details\"]))\n    | distinct StixId = tostring(Details.IndicatorId[0]);\nSecurityAlert\n| where TimeGenerated > ago(lookback)\n| where AlertName startswith \"Malanta\" and AlertName !has \"not blocked within\"\n| where SystemAlertId !in (dismissed)\n| extend Details = todynamic(tostring(todynamic(ExtendedProperties)[\"Custom Details\"]))\n| extend StixId = tostring(Details.IndicatorId[0]), Classification = tostring(Details.Classification[0])\n| where Classification == \"IOPA\" and isnotempty(StixId)\n// SecurityAlert has a row per alert status change, so alerts are counted by id\n| summarize FirstContactAlert = min(TimeGenerated), Alerts = dcount(SystemAlertId), AlertNames = make_set(AlertName, 5) by StixId\n// checked once the first alert is 24 hours old; the 6-hour margin covers a delayed or skipped run, and \"reported\"\n// keeps each indicator to one alert\n| where FirstContactAlert between (ago(target + 6h) .. ago(target))\n| where StixId !in (reported)\n| join kind=inner (MalantaIndicators() | project StixId, Indicator = NormalizedObservable, ObservableType, Freshness, FirstObserved) on StixId\n| join kind=leftanti blocked on Indicator\n| extend HoursWithoutBlock = round(datetime_diff('minute', now(), FirstContactAlert) / 60.0, 1),\n    DaysSinceObserved = datetime_diff('day', now(), FirstObserved),\n    Domain = iff(ObservableType == \"domain\", Indicator, \"\"),\n    IpAddress = iff(ObservableType in (\"ipv4\", \"ipv6\"), Indicator, \"\")\n| project FirstContactAlert, Indicator, ObservableType, Freshness, FirstObserved, DaysSinceObserved, HoursWithoutBlock, Alerts, AlertNames,\n    StixId, Domain, IpAddress\n// Alert start = the first matching event (without TimeGenerated, Sentinel uses the start of the query period).\n| extend TimeGenerated = FirstContactAlert\n"
       }
     }
   ]

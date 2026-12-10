@@ -14,38 +14,24 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "customDetails": {
-          "FilePath": "TargetFilePath",
-          "UnmaskAnalysis": "WebUrl",
-          "MalwareFamily": "Family",
-          "EventEndTime": "EventEndTime",
-          "UnmaskJobId": "JobId",
-          "PackageName": "PackageName",
-          "LiveC2Count": "LiveC2Count",
-          "EventStartTime": "EventStartTime",
-          "C2Servers": "C2Summary",
-          "FileName": "TargetFileName",
-          "EventCount": "EventCount"
-        },
-        "query": "let ioc_lookBack = 14d;\nlet dt_lookBack = 1h;\nlet UnmaskSamples = PrivaraUnmaskIndicators_CL\n    | where TimeGenerated > ago(ioc_lookBack)\n    | summarize arg_max(TimeGenerated, *) by IndicatorId\n    | where isnotempty(SampleSHA256)\n    | extend SampleHash = tolower(SampleSHA256)\n    | summarize RecoveredAt = max(TimeGenerated), C2Count = dcount(IndicatorId), LiveC2Count = dcountif(IndicatorId, IsLive), C2List = make_set(Defanged, 10), Family = take_anyif(Family, isnotempty(Family)), SampleFileName = take_any(FileName), PackageName = take_any(PackageName), JobId = take_any(JobId), WebUrl = take_any(WebUrl) by SampleHash;\nlet HashList = toscalar(UnmaskSamples | summarize make_set(SampleHash, 10000));\n_Im_FileEvent\n| where TimeGenerated > ago(dt_lookBack)\n| where isnotempty(TargetFileSHA256)\n| extend SampleHash = tolower(TargetFileSHA256)\n| where SampleHash in (HashList)\n| summarize EventStartTime = min(TimeGenerated), EventEndTime = max(TimeGenerated), EventCount = count(), arg_max(TimeGenerated, EventType, TargetFileName, TargetFilePath, ActorUsername) by SampleHash, DvcHostname\n| join kind=inner UnmaskSamples on SampleHash\n| extend HashAlgorithm = \"SHA256\"\n| extend FamilyText = iff(isempty(Family), \"an unidentified family\", Family)\n| extend C2Summary = strcat(C2Count, \" C2 server(s), \", LiveC2Count, \" live at the check: \", strcat_array(C2List, \", \"))\n| project EventStartTime, EventEndTime, EventCount, DvcHostname, ActorUsername, EventType, TargetFileName, TargetFilePath, SampleHash, HashAlgorithm, Family, FamilyText, PackageName, SampleFileName, C2Summary, C2Count, LiveC2Count, JobId, WebUrl, RecoveredAt\n",
-        "queryPeriod": "14d",
-        "triggerOperator": "gt",
-        "triggerThreshold": 0,
-        "status": "Available",
         "queryFrequency": "1h",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
         "severity": "High",
-        "description": "'Detects file events (for example a download or a copy) for an Android package whose SHA-256 matches a sample in which Privara Unmask recovered a command-and-control (C2) server, in an analysis your organization ran in the last 14 days. Samples without a C2 result are not matched.\nAnalytics rules can look back at most 14 days. To match older samples, run the playbook \"Import Privara Unmask C2 to Threat Intelligence\", which also imports each sample hash as a threat intelligence indicator, and use the built-in threat intelligence rules for file hashes.\nThis rule uses [ASIM](https://aka.ms/AboutASIM) and supports any built-in or custom source that supports the ASIM File Event schema, including Microsoft Defender XDR. Without ASIM, replace _Im_FileEvent with DeviceFileEvents (SHA256, DeviceName, InitiatingProcessAccountName).'\n",
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "A file on {{DvcHostname}} has the SHA-256 of an Android sample in which Privara Unmask recovered C2 infrastructure ({{C2Summary}}). Open the analysis from the UnmaskAnalysis custom detail (sign-in required) to see the evidence.\n",
-          "alertDisplayNameFormat": "Android malware sample ({{FamilyText}}) seen on {{DvcHostname}}"
+        "queryPeriod": "14d",
+        "customDetails": {
+          "C2Servers": "C2Summary",
+          "MalwareFamily": "Family",
+          "UnmaskAnalysis": "WebUrl",
+          "LiveC2Count": "LiveC2Count",
+          "UnmaskJobId": "JobId",
+          "FileName": "TargetFileName",
+          "EventCount": "EventCount",
+          "PackageName": "PackageName",
+          "EventEndTime": "EventEndTime",
+          "EventStartTime": "EventStartTime",
+          "FilePath": "TargetFilePath"
         },
-        "name": "Privara Unmask - Android malware sample with a recovered C2 seen on a device (ASIM File Event)",
         "entityMappings": [
           {
-            "entityType": "FileHash",
             "fieldMappings": [
               {
                 "columnName": "HashAlgorithm",
@@ -55,31 +41,45 @@
                 "columnName": "SampleHash",
                 "identifier": "Value"
               }
-            ]
+            ],
+            "entityType": "FileHash"
           },
           {
-            "entityType": "Host",
             "fieldMappings": [
               {
                 "columnName": "DvcHostname",
                 "identifier": "HostName"
               }
-            ]
+            ],
+            "entityType": "Host"
           },
           {
-            "entityType": "Account",
             "fieldMappings": [
               {
                 "columnName": "ActorUsername",
                 "identifier": "Name"
               }
-            ]
+            ],
+            "entityType": "Account"
           }
         ],
+        "triggerThreshold": 0,
+        "description": "'Detects file events (for example a download or a copy) for an Android package whose SHA-256 matches a sample in which Privara Unmask recovered a command-and-control (C2) server, in an analysis your organization ran in the last 14 days. Samples without a C2 result are not matched.\nAnalytics rules can look back at most 14 days. To match older samples, run the playbook \"Import Privara Unmask C2 to Threat Intelligence\", which also imports each sample hash as a threat intelligence indicator, and use the built-in threat intelligence rules for file hashes.\nThis rule uses [ASIM](https://aka.ms/AboutASIM) and supports any built-in or custom source that supports the ASIM File Event schema, including Microsoft Defender XDR. Without ASIM, replace _Im_FileEvent with DeviceFileEvents (SHA256, DeviceName, InitiatingProcessAccountName).'\n",
+        "status": "Available",
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Android malware sample ({{FamilyText}}) seen on {{DvcHostname}}",
+          "alertDescriptionFormat": "A file on {{DvcHostname}} has the SHA-256 of an Android sample in which Privara Unmask recovered C2 infrastructure ({{C2Summary}}). Open the analysis from the UnmaskAnalysis custom detail (sign-in required) to see the evidence.\n"
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
         "tactics": [
           "Execution",
           "CommandAndControl"
-        ]
+        ],
+        "triggerOperator": "gt",
+        "name": "Privara Unmask - Android malware sample with a recovered C2 seen on a device (ASIM File Event)",
+        "query": "let ioc_lookBack = 14d;\nlet dt_lookBack = 1h;\nlet UnmaskSamples = PrivaraUnmaskIndicators_CL\n    | where TimeGenerated > ago(ioc_lookBack)\n    | summarize arg_max(TimeGenerated, *) by IndicatorId\n    | where isnotempty(SampleSHA256)\n    | extend SampleHash = tolower(SampleSHA256)\n    | summarize RecoveredAt = max(TimeGenerated), C2Count = dcount(IndicatorId), LiveC2Count = dcountif(IndicatorId, IsLive), C2List = make_set(Defanged, 10), Family = take_anyif(Family, isnotempty(Family)), SampleFileName = take_any(FileName), PackageName = take_any(PackageName), JobId = take_any(JobId), WebUrl = take_any(WebUrl) by SampleHash;\nlet HashList = toscalar(UnmaskSamples | summarize make_set(SampleHash, 10000));\n_Im_FileEvent\n| where TimeGenerated > ago(dt_lookBack)\n| where isnotempty(TargetFileSHA256)\n| extend SampleHash = tolower(TargetFileSHA256)\n| where SampleHash in (HashList)\n| summarize EventStartTime = min(TimeGenerated), EventEndTime = max(TimeGenerated), EventCount = count(), arg_max(TimeGenerated, EventType, TargetFileName, TargetFilePath, ActorUsername) by SampleHash, DvcHostname\n| join kind=inner UnmaskSamples on SampleHash\n| extend HashAlgorithm = \"SHA256\"\n| extend FamilyText = iff(isempty(Family), \"an unidentified family\", Family)\n| extend C2Summary = strcat(C2Count, \" C2 server(s), \", LiveC2Count, \" live at the check: \", strcat_array(C2List, \", \"))\n| project EventStartTime, EventEndTime, EventCount, DvcHostname, ActorUsername, EventType, TargetFileName, TargetFilePath, SampleHash, HashAlgorithm, Family, FamilyText, PackageName, SampleFileName, C2Summary, C2Count, LiveC2Count, JobId, WebUrl, RecoveredAt\n"
       }
     }
   ]
