@@ -14,87 +14,63 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "queryFrequency": "15m",
-        "severity": "Medium",
-        "queryPeriod": "1h",
-        "customDetails": {
-          "ChangeImpact": "ChangeImpact",
-          "SecurityImpact": "SecurityImplications",
-          "ChangeType": "ChangeType",
-          "AuditType": "AuditType",
-          "ComplianceRisk": "ComplianceRisk",
-          "RiskLevel": "RiskLevel",
-          "ActorType": "ActorType",
-          "TargetType": "TargetType"
-        },
+        "triggerThreshold": 0,
+        "triggerOperator": "gt",
+        "name": "Lookout - Critical Audit and Policy Changes (v2)",
         "suppressionDuration": "PT30M",
+        "tactics": [
+          "DefenseEvasion",
+          "Persistence",
+          "PrivilegeEscalation"
+        ],
+        "description": "'Detects administrative changes in the Lookout console reported by the Lookout Mobile Risk API v2 audit feed: changes to admin accounts, tenancy and enterprise settings, classification, allowlist and denylist policies, smishing and vishing settings, device groups, URL classifications, data exports and admin-initiated device deletions. Routine admin logins and logouts and system-initiated changes are excluded. Changes are grouped into one alert per admin and audit type per run, with the change count, affected targets and attribute changes included.'\n",
+        "queryFrequency": "15m",
         "entityMappings": [
           {
             "fieldMappings": [
               {
-                "columnName": "ActorGuid",
-                "identifier": "FullName"
-              },
-              {
-                "columnName": "TargetEmailAddress",
-                "identifier": "Name"
+                "identifier": "Name",
+                "columnName": "ActorGuid"
               }
             ],
             "entityType": "Account"
-          },
-          {
-            "fieldMappings": [
-              {
-                "columnName": "TargetGuid",
-                "identifier": "HostName"
-              }
-            ],
-            "entityType": "Host"
           }
         ],
-        "triggerThreshold": 0,
-        "description": "'Monitors critical audit events and policy changes from Lookout Mobile Risk API v2. Detects unauthorized configuration changes, policy modifications, security setting adjustments, and administrative actions that could impact mobile security posture. Provides comprehensive audit trail for compliance and security governance.'\n",
-        "status": "Available",
         "alertDetailsOverride": {
-          "alertTacticsColumnName": "SecurityImplications",
-          "alertDescriptionFormat": "{{AuditType}} by {{ActorType}} with {{ComplianceRisk}} risk",
-          "alertSeverityColumnName": "ComplianceRisk",
-          "alertDisplayNameFormat": "Critical Audit Event: {{SecurityImplications}} by {{ActorType}}"
+          "alertDescriptionFormat": "{{ChangeCount}} {{AuditType}} changes by admin {{ActorGuid}}",
+          "alertDisplayNameFormat": "Lookout admin change: {{ChangeSummary}}",
+          "alertSeverityColumnName": "AlertSeverity"
+        },
+        "customDetails": {
+          "ChangeTypes": "ChangeTypes",
+          "ChangeCount": "ChangeCount",
+          "AuditType": "AuditType",
+          "ActorType": "ActorType",
+          "ChangeSummary": "ChangeSummary"
         },
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "tactics": [
-          "DefenseEvasion",
-          "Persistence",
-          "PrivilegeEscalation",
-          "Impact"
-        ],
-        "triggerOperator": "gt",
         "suppressionEnabled": false,
+        "severity": "Medium",
+        "queryPeriod": "1h",
+        "status": "Available",
+        "query": "let HighImpactAuditTypes = dynamic([\"ADMIN\", \"TENANCY\", \"EXPORT\", \"ENTERPRISE\", \"DENYLIST_POLICY\", \"ALLOWLIST_POLICY\"]);\nlet PolicyAuditTypes = dynamic([\"CLASSIFICATION_POLICY\", \"ENTERPRISE_FEATURE\", \"SMISHING_SETTINGS\", \"VISHING_SETTINGS\", \"PCP_AI_DENYLIST_DOMAIN\", \"URL_CLASSIFICATION\", \"EMAIL_INVITE\", \"DEVICE_GROUP_CHANGE\"]);\nLookoutEvents\n| where ingestion_time() > ago(15m) and ingestion_time() <= now()\n| where EventType == \"AUDIT\"\n| where ActorType == \"ADMIN\"\n| where AuditType in (HighImpactAuditTypes) or AuditType in (PolicyAuditTypes)\n    or (AuditType == \"DEVICE\" and ChangeType == \"DELETED\")\n// One alert per admin and audit type per run: a single console session can emit dozens of policy events\n| summarize\n    TimeGenerated = max(TimeGenerated),\n    ChangeCount = dcount(EventId),\n    ChangeTypes = make_set(ChangeType),\n    Targets = make_set(TargetGuid, 20),\n    AuditAttributeChanges = make_list(AuditAttributeChanges, 20)\n    by ActorGuid, ActorType, AuditType\n| extend\n    AlertSeverity = iff(AuditType in (HighImpactAuditTypes) or AuditType == \"DEVICE\", \"Medium\", \"Low\"),\n    ChangeSummary = case(\n        AuditType == \"ADMIN\", \"Admin account change\",\n        AuditType == \"TENANCY\", \"Tenancy change\",\n        AuditType == \"EXPORT\", \"Data export\",\n        AuditType == \"ENTERPRISE\", \"Enterprise settings change\",\n        AuditType in (\"DENYLIST_POLICY\", \"ALLOWLIST_POLICY\"), \"Allowlist/denylist policy change\",\n        AuditType == \"DEVICE\", \"Device deleted by admin\",\n        AuditType == \"DEVICE_GROUP_CHANGE\", \"Device group change\",\n        AuditType in (PolicyAuditTypes), \"Policy or settings change\",\n        \"Audit change\"\n    )\n| project\n    TimeGenerated,\n    AuditType,\n    ChangeSummary,\n    ChangeCount,\n    ChangeTypes,\n    AlertSeverity,\n    ActorType,\n    ActorGuid,\n    Targets,\n    AuditAttributeChanges\n",
         "incidentConfiguration": {
-          "createIncident": true,
           "groupingConfiguration": {
-            "lookbackDuration": "P1D",
-            "reopenClosedIncident": false,
+            "groupByCustomDetails": [
+              "ChangeSummary"
+            ],
+            "matchingMethod": "Selected",
             "groupByEntities": [
               "Account"
             ],
-            "groupByCustomDetails": [
-              "SecurityImpact",
-              "ComplianceRisk",
-              "ActorType"
-            ],
-            "matchingMethod": "Selected",
-            "groupByAlertDetails": [
-              "AuditType",
-              "ActorGuid"
-            ],
-            "enabled": true
-          }
-        },
-        "name": "Lookout - Critical Audit and Policy Changes (v2)",
-        "query": "LookoutEvents\n| where EventType == \"AUDIT\"\n| where AuditType in (\"POLICY_CHANGE\", \"SECURITY_SETTING_CHANGE\", \"USER_MANAGEMENT\", \"CONFIGURATION_CHANGE\")\n| extend \n    ChangeImpact = case(\n        AuditType == \"POLICY_CHANGE\", \"High\",\n        AuditType == \"SECURITY_SETTING_CHANGE\", \"High\",\n        AuditType == \"USER_MANAGEMENT\", \"Medium\",\n        AuditType == \"CONFIGURATION_CHANGE\", \"Medium\",\n        \"Low\"\n    ),\n    RiskLevel = case(\n        ActorType == \"SYSTEM\" and AuditType in (\"POLICY_CHANGE\", \"SECURITY_SETTING_CHANGE\"), \"Automated Change\",\n        ActorType == \"ADMIN_USER\" and AuditType == \"POLICY_CHANGE\", \"Administrative Change\",\n        ActorType == \"USER\" and AuditType in (\"POLICY_CHANGE\", \"SECURITY_SETTING_CHANGE\"), \"Unauthorized Change\",\n        ActorType == \"UNKNOWN\", \"Suspicious Change\",\n        \"Standard Change\"\n    )\n| extend SecurityImplications = case(\n    AuditAttributeChanges has \"threat_response_level\" and AuditAttributeChanges has \"LOW\", \"Threat Response Weakened\",\n    AuditAttributeChanges has \"auto_quarantine_enabled\" and AuditAttributeChanges has \"false\", \"Auto-Quarantine Disabled\",\n    AuditAttributeChanges has \"compliance_enforcement\" and AuditAttributeChanges has \"false\", \"Compliance Enforcement Disabled\",\n    AuditAttributeChanges has \"device_wipe_enabled\" and AuditAttributeChanges has \"false\", \"Device Wipe Disabled\",\n    AuditAttributeChanges has \"admin\" or AuditAttributeChanges has \"privilege\", \"Privilege Changes\",\n    \"Configuration Update\"\n)\n| extend ComplianceRisk = case(\n    SecurityImplications in (\"Threat Response Weakened\", \"Auto-Quarantine Disabled\", \"Compliance Enforcement Disabled\"), \"Critical\",\n    SecurityImplications == \"Device Wipe Disabled\", \"High\",\n    SecurityImplications == \"Privilege Changes\", \"High\",\n    RiskLevel == \"Unauthorized Change\", \"High\",\n    RiskLevel == \"Suspicious Change\", \"Medium\",\n    \"Low\"\n)\n| extend ChangeDetails = case(\n    isnotempty(AuditAttributeChanges), strcat(\"Attribute changes: \", tostring(AuditAttributeChanges)),\n    isnotempty(TargetGuid), strcat(\"Target: \", TargetType, \" (\", TargetGuid, \")\"),\n    \"General audit event\"\n)\n| project\n    TimeGenerated,\n    EventId,\n    AuditType,\n    ChangeImpact,\n    RiskLevel,\n    SecurityImplications,\n    ComplianceRisk,\n    ChangeDetails,\n    AuditAttributeChanges,\n    ActorType,\n    ActorGuid,\n    TargetType,\n    TargetGuid,\n    TargetEmailAddress,\n    ChangeType,\n    EnterpriseGuid\n"
+            "reopenClosedIncident": false,
+            "enabled": true,
+            "lookbackDuration": "P1D"
+          },
+          "createIncident": true
+        }
       }
     }
   ]

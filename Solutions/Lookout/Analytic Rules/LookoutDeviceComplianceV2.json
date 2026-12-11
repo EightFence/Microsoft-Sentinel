@@ -14,29 +14,23 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "queryFrequency": "10m",
-        "severity": "Medium",
-        "queryPeriod": "30m",
-        "customDetails": {
-          "PlatformRisk": "PlatformRisk",
-          "ComplianceReason": "ComplianceReason",
-          "DeviceSecStatus": "DeviceSecurityStatus",
-          "ClientSDKVersion": "ClientLookoutSDKVersion",
-          "DevCompliance": "DeviceComplianceStatus",
-          "DevicePlatform": "DevicePlatform",
-          "DeviceManufacturer": "DeviceManufacturer",
-          "MDMIntegration": "MDMIntegrationStatus",
-          "DeviceModel": "DeviceModel",
-          "SecurityPosture": "SecurityPosture",
-          "DeviceRiskScore": "DeviceRiskScore"
-        },
+        "triggerThreshold": 0,
+        "triggerOperator": "gt",
+        "name": "Lookout - Device Compliance and Security Status Changes (v2)",
         "suppressionDuration": "PT30M",
+        "tactics": [
+          "Discovery",
+          "DefenseEvasion",
+          "Persistence"
+        ],
+        "description": "'Detects mobile devices moving into a degraded security state reported by the Lookout Mobile Risk API v2: high-severity threats present, Lookout protection disconnected, or device deactivated. A device alerts when its posture changes compared with its previous state in the last 7 days, not on every check-in. Platform, OS version, patch level and MDM context are included.'\n",
+        "queryFrequency": "1h",
         "entityMappings": [
           {
             "fieldMappings": [
               {
-                "columnName": "DeviceEmailAddress",
-                "identifier": "FullName"
+                "identifier": "FullName",
+                "columnName": "DeviceEmailAddress"
               }
             ],
             "entityType": "Account"
@@ -44,62 +38,61 @@
           {
             "fieldMappings": [
               {
-                "columnName": "DeviceGuid",
-                "identifier": "HostName"
+                "identifier": "HostName",
+                "columnName": "DeviceGuid"
               },
               {
-                "columnName": "DevicePlatform",
-                "identifier": "OSFamily"
+                "identifier": "OSFamily",
+                "columnName": "DevicePlatform"
               },
               {
-                "columnName": "DeviceOSVersion",
-                "identifier": "OSVersion"
+                "identifier": "OSVersion",
+                "columnName": "DeviceOSVersion"
               }
             ],
             "entityType": "Host"
           }
         ],
-        "triggerThreshold": 0,
-        "description": "'Monitors device compliance status changes and security posture degradation using Lookout Mobile Risk API v2 enhanced device fields. Detects devices becoming non-compliant, security status changes, and potential device compromise indicators with detailed device context and MDM integration data.'\n",
-        "status": "Available",
         "alertDetailsOverride": {
-          "alertTacticsColumnName": "SecurityPosture",
-          "alertDescriptionFormat": "{{SecurityPosture}} posture with {{DeviceComplianceStatus}} compliance",
-          "alertSeverityColumnName": "SecurityPosture",
-          "alertDisplayNameFormat": "Device Compliance Issue: {{SecurityPosture}} Risk on {{DevicePlatform}} Device"
+          "alertDescriptionFormat": "{{DevicePlatform}} {{DeviceModel}} for {{DeviceEmailAddress}}",
+          "alertDisplayNameFormat": "Lookout device at risk: {{SecurityPosture}}",
+          "alertSeverityColumnName": "AlertSeverity"
+        },
+        "customDetails": {
+          "ClientSDKVersion": "ClientLookoutSDKVersion",
+          "MDMType": "MDMType",
+          "SecurityPosture": "SecurityPosture",
+          "ProtectionStatus": "DeviceProtectionStatus",
+          "OSOutdated": "OSOutdated",
+          "ActivationStatus": "DeviceActivationStatus",
+          "DeviceModel": "DeviceModel",
+          "DevCompliance": "DeviceComplianceStatus",
+          "PatchLevel": "DeviceSecurityPatchLevel",
+          "DeviceSecStatus": "DeviceSecurityStatus"
         },
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "tactics": [
-          "Discovery",
-          "DefenseEvasion",
-          "Persistence"
-        ],
-        "triggerOperator": "gt",
         "suppressionEnabled": false,
+        "severity": "Medium",
+        "queryPeriod": "7d",
+        "status": "Available",
+        "query": "// DEVICE events report current state, so alert only when a device moves into a degraded posture\nlet DevicePosture = LookoutEvents\n| where EventType == \"DEVICE\"\n| extend SecurityPosture = case(\n        DeviceProtectionStatus == \"DISCONNECTED\", \"Protection Disconnected\",\n        DeviceActivationStatus == \"DEACTIVATED\", \"Device Deactivated\",\n        DeviceSecurityStatus == \"THREATS_HIGH\", \"High Severity Threats Present\",\n        \"OK\"\n    );\nlet PriorPosture = DevicePosture\n| where ingestion_time() <= ago(1h)\n| summarize arg_max(TimeGenerated, PriorSecurityPosture = SecurityPosture) by DeviceGuid;\nDevicePosture\n| where ingestion_time() > ago(1h) and ingestion_time() <= now()\n| summarize arg_max(TimeGenerated, *) by DeviceGuid\n| where SecurityPosture != \"OK\"\n| join kind=leftouter (PriorPosture | project DeviceGuid, PriorSecurityPosture) on DeviceGuid\n| where isempty(PriorSecurityPosture) or PriorSecurityPosture != SecurityPosture\n| extend\n    AlertSeverity = iff(DeviceSecurityStatus == \"THREATS_HIGH\", \"Medium\", \"Low\"),\n    OSOutdated = iff(isnotempty(DeviceLatestOSVersion) and isnotempty(DeviceOSVersion) and DeviceOSVersion != DeviceLatestOSVersion, \"Yes\", \"No\")\n| project\n    TimeGenerated,\n    EventId,\n    ChangeType,\n    PriorSecurityPosture,\n    DeviceGuid,\n    DeviceEmailAddress,\n    DevicePlatform,\n    DeviceOSVersion,\n    DeviceLatestOSVersion,\n    OSOutdated,\n    DeviceSecurityPatchLevel,\n    DeviceManufacturer,\n    DeviceModel,\n    DeviceSecurityStatus,\n    DeviceProtectionStatus,\n    DeviceActivationStatus,\n    DeviceComplianceStatus,\n    SecurityPosture,\n    AlertSeverity,\n    MDMType,\n    MDMExternalId,\n    ClientLookoutSDKVersion\n",
         "incidentConfiguration": {
-          "createIncident": true,
           "groupingConfiguration": {
-            "lookbackDuration": "P1D",
-            "reopenClosedIncident": false,
-            "groupByEntities": [
-              "Account",
-              "Host"
-            ],
             "groupByCustomDetails": [
-              "SecurityPosture",
-              "DevicePlatform"
+              "SecurityPosture"
             ],
             "matchingMethod": "Selected",
-            "groupByAlertDetails": [
-              "DeviceGuid"
+            "groupByEntities": [
+              "Host"
             ],
-            "enabled": true
-          }
-        },
-        "name": "Lookout - Device Compliance and Security Status Changes (v2)",
-        "query": "LookoutEvents\n| where EventType == \"DEVICE\"\n| where DeviceComplianceStatus in (\"Non-Compliant\", \"Partial\") \n   or DeviceSecurityStatus in (\"THREATS_HIGH\", \"THREATS_MEDIUM\")\n   or ChangeType == \"UPDATE\"\n| extend \n    DeviceRiskScore = case(\n        DeviceSecurityStatus == \"THREATS_HIGH\", 9,\n        DeviceSecurityStatus == \"THREATS_MEDIUM\", 6,\n        DeviceSecurityStatus == \"THREATS_LOW\", 3,\n        DeviceComplianceStatus == \"Non-Compliant\", 7,\n        DeviceComplianceStatus == \"Partial\", 4,\n        1\n    ),\n    ComplianceReason = case(\n        isempty(DeviceCheckinTime), \"No Recent Check-in\",\n        DeviceActivationStatus != \"ACTIVE\", \"Inactive Device\",\n        isempty(ClientLookoutSDKVersion), \"Missing Security Client\",\n        \"Configuration Issue\"\n    ),\n    PlatformRisk = case(\n        DevicePlatform == \"ANDROID\" and DeviceOSVersion matches regex @\"^[1-9]\\..*\", \"Outdated Android\",\n        DevicePlatform == \"IOS\" and DeviceOSVersion matches regex @\"^1[0-4]\\..*\", \"Outdated iOS\",\n        DevicePlatform == \"UNKNOWN\", \"Unknown Platform\",\n        \"Current\"\n    )\n| extend MDMIntegrationStatus = case(\n    isnotempty(MDMConnectorId) and isnotempty(MDMExternalId), \"Fully Integrated\",\n    isnotempty(MDMConnectorId), \"Partial Integration\", \n    \"Not Integrated\"\n)\n| extend SecurityPosture = case(\n    DeviceRiskScore >= 8, \"Critical\",\n    DeviceRiskScore >= 6, \"High\",\n    DeviceRiskScore >= 4, \"Medium\",\n    \"Low\"\n)\n| project\n    TimeGenerated,\n    EventId,\n    DeviceGuid,\n    DevicePlatform,\n    DeviceOSVersion,\n    DeviceManufacturer,\n    DeviceModel,\n    DeviceEmailAddress,\n    DeviceActivationStatus,\n    DeviceSecurityStatus,\n    DeviceComplianceStatus,\n    DeviceRiskScore,\n    SecurityPosture,\n    ComplianceReason,\n    PlatformRisk,\n    DeviceCheckinTime,\n    DeviceActivatedAt,\n    DeviceDeactivatedAt,\n    DeviceGroupGuid,\n    ClientLookoutSDKVersion,\n    ClientOTAVersion,\n    ClientPackageName,\n    ClientPackageVersion,\n    MDMConnectorId,\n    MDMConnectorUuid,\n    MDMExternalId,\n    MDMIntegrationStatus,\n    ActorType,\n    ActorGuid,\n    ChangeType\n"
+            "reopenClosedIncident": false,
+            "enabled": true,
+            "lookbackDuration": "P1D"
+          },
+          "createIncident": true
+        }
       }
     }
   ]

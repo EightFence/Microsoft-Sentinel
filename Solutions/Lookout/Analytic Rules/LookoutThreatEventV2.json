@@ -14,33 +14,24 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "queryFrequency": "5m",
-        "severity": "High",
-        "queryPeriod": "15m",
-        "customDetails": {
-          "ComplianceImpact": "ComplianceImpact",
-          "MDMConnectorId": "MDMConnectorId",
-          "DeviceSecStatus": "DeviceSecurityStatus",
-          "ThreatRiskScore": "ThreatRiskScore",
-          "ThreatStatus": "ThreatStatus",
-          "DevicePlatform": "DevicePlatform",
-          "ThreatType": "ThreatType",
-          "DeviceRiskLevel": "DeviceRiskLevel",
-          "ThreatCategory": "ThreatCategory",
-          "ThreatSeverity": "ThreatSeverity",
-          "ThreatClasses": "ThreatClassifications"
-        },
+        "triggerThreshold": 0,
+        "triggerOperator": "gt",
+        "name": "Lookout - High Severity Mobile Threats Detected (v2)",
         "suppressionDuration": "PT1H",
+        "tactics": [
+          "Discovery",
+          "DefenseEvasion",
+          "Persistence",
+          "PrivilegeEscalation"
+        ],
+        "description": "'Detects open high severity mobile threats reported by the Lookout Mobile Risk API v2, including malicious applications, OS and configuration risks, network threats and web content threats. Each threat is alerted once per ingestion window with the affected device, user, file hash and URL mapped as entities.'\n",
+        "queryFrequency": "5m",
         "entityMappings": [
           {
             "fieldMappings": [
               {
-                "columnName": "DeviceEmailAddress",
-                "identifier": "FullName"
-              },
-              {
-                "columnName": "TargetEmailAddress",
-                "identifier": "Name"
+                "identifier": "FullName",
+                "columnName": "DeviceEmailAddress"
               }
             ],
             "entityType": "Account"
@@ -48,16 +39,8 @@
           {
             "fieldMappings": [
               {
-                "columnName": "DeviceGuid",
-                "identifier": "HostName"
-              },
-              {
-                "columnName": "DevicePlatform",
-                "identifier": "OSFamily"
-              },
-              {
-                "columnName": "DeviceOSVersion",
-                "identifier": "OSVersion"
+                "identifier": "HostName",
+                "columnName": "DeviceGuid"
               }
             ],
             "entityType": "Host"
@@ -65,60 +48,64 @@
           {
             "fieldMappings": [
               {
-                "columnName": "ThreatApplicationName",
-                "identifier": "Algorithm"
+                "identifier": "Algorithm",
+                "columnName": "HashAlgorithm"
               },
               {
-                "columnName": "ThreatPackageSha",
-                "identifier": "Value"
+                "identifier": "Value",
+                "columnName": "ThreatPackageSha"
               }
             ],
             "entityType": "FileHash"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Url",
+                "columnName": "ThreatURL"
+              }
+            ],
+            "entityType": "URL"
           }
         ],
-        "triggerThreshold": 0,
-        "description": "'Detects high severity mobile threats from Lookout Mobile Risk API v2 with enhanced threat intelligence and device context. This rule leverages the comprehensive v2 field set to provide detailed threat classification, risk assessment, and device compliance status for improved security monitoring.'\n",
-        "status": "Available",
         "alertDetailsOverride": {
-          "alertTacticsColumnName": "ThreatCategory",
-          "alertDescriptionFormat": "{{ThreatSeverity}} {{ThreatCategory}} threat on {{DevicePlatform}}",
-          "alertSeverityColumnName": "ThreatSeverity",
-          "alertDisplayNameFormat": "High Severity Mobile Threat: {{ThreatType}} on {{DevicePlatform}} Device"
+          "alertDisplayNameFormat": "Lookout high severity threat: {{ThreatCategory}}",
+          "alertDescriptionFormat": "Open {{ThreatType}} threat ({{ThreatClassification}}) for {{DeviceEmailAddress}}"
+        },
+        "customDetails": {
+          "ThreatClass": "ThreatClassification",
+          "ThreatCategory": "ThreatCategory",
+          "ThreatType": "ThreatType",
+          "MDMExternalId": "MDMExternalId",
+          "ThreatStatus": "ThreatStatus",
+          "ThreatId": "ThreatId",
+          "PackageName": "ThreatPackageName",
+          "ThreatAction": "ThreatAction",
+          "AppName": "ThreatApplicationName"
         },
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "tactics": [
-          "Discovery",
-          "DefenseEvasion",
-          "Persistence",
-          "PrivilegeEscalation"
-        ],
-        "triggerOperator": "gt",
         "suppressionEnabled": false,
+        "severity": "High",
+        "queryPeriod": "15m",
+        "status": "Available",
+        "query": "LookoutEvents\n| where ingestion_time() > ago(5m) and ingestion_time() <= now()\n| where EventType == \"THREAT\"\n| where ThreatSeverity == \"HIGH\"\n| where ThreatStatus == \"OPEN\"\n| summarize arg_max(TimeGenerated, *) by ThreatId\n| extend\n    ThreatCategory = case(\n        ThreatType == \"APPLICATION\", \"Malicious or Risky App\",\n        ThreatType == \"FILE\", \"Malicious File\",\n        ThreatType == \"OS\", \"Vulnerable OS\",\n        ThreatType == \"NETWORK\", \"Network Threat\",\n        ThreatType == \"CONFIGURATION\", \"Risky Device Configuration\",\n        ThreatType == \"WEB_CONTENT\", \"Malicious Web Content\",\n        ThreatType\n    ),\n    HashAlgorithm = case(\n        strlen(ThreatPackageSha) == 64, \"SHA256\",\n        strlen(ThreatPackageSha) == 40, \"SHA1\",\n        strlen(ThreatPackageSha) == 32, \"MD5\",\n        \"\"\n    )\n| project\n    TimeGenerated,\n    EventId,\n    ChangeType,\n    ThreatId,\n    ThreatType,\n    ThreatCategory,\n    ThreatSeverity,\n    ThreatStatus,\n    ThreatAction,\n    ThreatClassification,\n    ThreatClassifications,\n    ThreatName,\n    ThreatDescription,\n    ThreatApplicationName,\n    ThreatPackageName,\n    ThreatPackageSha,\n    HashAlgorithm,\n    ThreatFileName,\n    ThreatURL,\n    ThreatDetectedAt,\n    DeviceGuid,\n    DeviceEmailAddress,\n    DeviceCustomerId,\n    MDMType,\n    MDMExternalId\n",
         "incidentConfiguration": {
-          "createIncident": true,
           "groupingConfiguration": {
-            "lookbackDuration": "P1D",
-            "reopenClosedIncident": false,
-            "groupByEntities": [
-              "Account",
-              "Host"
-            ],
             "groupByCustomDetails": [
-              "ThreatCategory",
-              "DevicePlatform"
+              "ThreatType"
             ],
             "matchingMethod": "Selected",
-            "groupByAlertDetails": [
-              "ThreatType",
-              "DeviceGuid"
+            "groupByEntities": [
+              "Host"
             ],
-            "enabled": true
-          }
-        },
-        "name": "Lookout - High Severity Mobile Threats Detected (v2)",
-        "query": "LookoutEvents\n| where EventType == \"THREAT\"\n| where ThreatSeverity in (\"CRITICAL\", \"HIGH\")\n| where ThreatStatus in (\"OPEN\", \"ACTIVE\")\n| where ThreatAction == \"DETECTED\"\n| extend\n    ThreatRiskScore = case(\n        ThreatSeverity == \"CRITICAL\", 10,\n        ThreatSeverity == \"HIGH\", 8,\n        ThreatSeverity == \"MEDIUM\", 5,\n        ThreatSeverity == \"LOW\", 2,\n        1\n    ),\n    DeviceRiskLevel = case(\n        DeviceSecurityStatus == \"THREATS_HIGH\", \"High\",\n        DeviceSecurityStatus == \"THREATS_MEDIUM\", \"Medium\",\n        DeviceSecurityStatus == \"THREATS_LOW\", \"Low\",\n        \"Unknown\"\n    ),\n    ThreatCategory = case(\n        ThreatClassifications has \"MALWARE\", \"Malware\",\n        ThreatClassifications has \"PHISHING\", \"Phishing\", \n        ThreatClassifications has \"SPYWARE\", \"Spyware\",\n        ThreatClassifications has \"TROJAN\", \"Trojan\",\n        ThreatClassifications has \"ADWARE\", \"Adware\",\n        \"Other\"\n    )\n| extend ComplianceImpact = case(\n    DeviceComplianceStatus == \"Non-Compliant\" and ThreatRiskScore >= 8, \"Critical\",\n    DeviceComplianceStatus == \"Non-Compliant\" and ThreatRiskScore >= 5, \"High\", \n    DeviceComplianceStatus == \"Partial\" and ThreatRiskScore >= 8, \"High\",\n    DeviceComplianceStatus == \"Partial\" and ThreatRiskScore >= 5, \"Medium\",\n    \"Low\"\n)\n| project\n    TimeGenerated,\n    EventId,\n    ThreatId,\n    ThreatType,\n    ThreatSeverity,\n    ThreatRiskScore,\n    ThreatCategory,\n    ThreatClassifications,\n    ThreatStatus,\n    ThreatDescription,\n    ThreatApplicationName,\n    ThreatPackageName,\n    ThreatPackageSha,\n    DeviceGuid,\n    DevicePlatform,\n    DeviceOSVersion,\n    DeviceManufacturer,\n    DeviceModel,\n    DeviceEmailAddress,\n    DeviceSecurityStatus,\n    DeviceRiskLevel,\n    DeviceComplianceStatus,\n    ComplianceImpact,\n    ClientLookoutSDKVersion,\n    MDMConnectorId,\n    MDMExternalId,\n    TargetEmailAddress,\n    TargetPlatform,\n    ActorType,\n    ActorGuid\n"
+            "reopenClosedIncident": false,
+            "enabled": true,
+            "lookbackDuration": "P1D"
+          },
+          "createIncident": true
+        }
       }
     }
   ]

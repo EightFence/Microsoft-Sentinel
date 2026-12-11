@@ -14,32 +14,9 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "queryFrequency": "6h",
-        "severity": "High",
-        "queryPeriod": "6h",
-        "entityMappings": [
-          {
-            "fieldMappings": [
-              {
-                "columnName": "Uri",
-                "identifier": "Url"
-              }
-            ],
-            "entityType": "URL"
-          },
-          {
-            "fieldMappings": [
-              {
-                "columnName": "ClientIp",
-                "identifier": "Address"
-              }
-            ],
-            "entityType": "IP"
-          }
-        ],
         "triggerThreshold": 0,
-        "description": "'Identifies a Path Traversal match on a request blocked by the managed anomaly-score threshold rule. The match contributes to the aggregate anomaly score but does not establish that Path Traversal alone caused the block. The threshold value in the query can be changed as per your infrastructure's requirements.\nReferences: https://owasp.org/www-community/attacks/Path_Traversal'\n",
-        "status": "Available",
+        "triggerOperator": "gt",
+        "name": "App GW WAF - Path Traversal Attack",
         "tactics": [
           "DefenseEvasion",
           "Execution",
@@ -47,8 +24,31 @@
           "PrivilegeEscalation",
           "Discovery"
         ],
-        "triggerOperator": "gt",
-        "name": "App GW WAF - Path Traversal Attack",
+        "description": "'Identifies a Path Traversal match on a request blocked by the managed anomaly-score threshold rule. The match contributes to the aggregate anomaly score but does not establish that Path Traversal alone caused the block. The threshold value in the query can be changed as per your infrastructure's requirements.\nReferences: https://owasp.org/www-community/attacks/Path_Traversal'\n",
+        "queryFrequency": "6h",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Url",
+                "columnName": "Uri"
+              }
+            ],
+            "entityType": "URL"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "ClientIp"
+              }
+            ],
+            "entityType": "IP"
+          }
+        ],
+        "severity": "High",
+        "queryPeriod": "6h",
+        "status": "Available",
         "query": "let Threshold = 3;  \nAGWFirewallLogs\n| where Action == \"Matched\"\n| where Message has \"Path Traversal Attack\"\n| project PolicyId, TransactionId, Hostname, RequestUri, TimeGenerated, ClientIp, Message, DetailedMessage, DetailedData\n| join kind = inner(\nAGWFirewallLogs\n| where Action == \"Blocked\"\n| where RuleId == \"949110\") on PolicyId, TransactionId\n| extend Uri = strcat(Hostname,RequestUri)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), TransactionID = make_set(TransactionId,100), Message = make_set(Message,100), Detail_Message = make_set(DetailedMessage,100), Detail_Data = make_set(DetailedData,100), Total_TransactionId = dcount(TransactionId) by ClientIp, Uri, Action\n| where Total_TransactionId >= Threshold\n"
       }
     }

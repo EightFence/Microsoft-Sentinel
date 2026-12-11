@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/7a5c3e1b-9d2f-4b6a-8c4e-0f1d7b9a3e58')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/7a5c3e1b-9d2f-4b6a-8c4e-0f1d7b9a3e58')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerThreshold": 0,
+        "triggerOperator": "gt",
+        "name": "Databricks - Personal access token created with long or no expiry",
+        "tactics": [
+          "Persistence",
+          "CredentialAccess"
+        ],
+        "description": "Detects a Databricks personal access token being created with a lifetime longer than 90 days or with no expiry. Long-lived tokens outlive the session controls applied to interactive logins and are a common persistence mechanism after an account compromise.\n",
+        "queryFrequency": "1h",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "UserEmail"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SourceIPAddress"
+              }
+            ],
+            "entityType": "IP"
+          }
+        ],
+        "customDetails": {
+          "Expires": "Expires",
+          "LifetimeDays": "LifetimeDays",
+          "TokenComment": "TokenComment"
+        },
+        "severity": "Low",
+        "queryPeriod": "1h",
+        "status": "Available",
+        "query": "DatabricksAudit_CL\n| where ServiceName in (\"accounts\", \"tokens\") and ActionName in (\"generateDbToken\", \"tokenCreated\")\n| where ResponseStatusCode < 400\n| extend ExpiryMs = tolong(RequestParams.tokenExpirationTime)\n| extend Expires = iff(isnotnull(ExpiryMs) and ExpiryMs > 0, unixtime_milliseconds_todatetime(ExpiryMs), datetime(null))\n| extend LifetimeDays = iff(isnotnull(Expires), datetime_diff(\"day\", Expires, EventTime), -1)\n| where LifetimeDays < 0 or LifetimeDays > 90\n| extend TokenComment = tostring(RequestParams.comment)\n| project EventTime, WorkspaceId, UserEmail, SourceIPAddress, ActionName, LifetimeDays, Expires, TokenComment\n"
+      }
+    }
+  ]
+}

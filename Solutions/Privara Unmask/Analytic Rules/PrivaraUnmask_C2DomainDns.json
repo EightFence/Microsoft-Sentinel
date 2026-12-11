@@ -14,29 +14,20 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "triggerThreshold": 0,
+        "triggerOperator": "gt",
+        "name": "Privara Unmask - DNS query for a recovered Android C2 domain (ASIM DNS)",
+        "tactics": [
+          "CommandAndControl"
+        ],
+        "description": "'Detects DNS queries for a domain that Privara Unmask recovered as the command-and-control (C2) server of an Android malware sample analysed by your organization in the last 14 days. Only exact domain matches alert (a C2 on a shared platform such as a dynamic DNS name does not match its parent domain).\nC2 servers that the liveness check found unreachable are only matched for 7 days after the analysis. A C2 that was live at the check raises a High severity alert; any other matching C2 raises a Medium severity alert.\nThis rule uses [ASIM](https://aka.ms/AboutASIM) and supports any built-in or custom source that supports the ASIM DNS schema. Without ASIM, replace _Im_Dns with a source table such as DnsEvents (Name, ClientIP) or DeviceNetworkEvents (RemoteUrl).'\n",
         "queryFrequency": "1h",
-        "severity": "Medium",
-        "queryPeriod": "14d",
-        "customDetails": {
-          "SampleSHA256": "SampleSHA256",
-          "C2Confidence": "Confidence",
-          "MalwareFamily": "Family",
-          "UnmaskAnalysis": "WebUrl",
-          "UnmaskJobId": "JobId",
-          "C2Liveness": "LivenessState",
-          "C2Kind": "Kind",
-          "QueryCount": "QueryCount",
-          "SampleFileName": "FileName",
-          "EventStartTime": "EventStartTime",
-          "EventEndTime": "EventEndTime",
-          "C2Defanged": "Defanged"
-        },
         "entityMappings": [
           {
             "fieldMappings": [
               {
-                "columnName": "C2Domain",
-                "identifier": "DomainName"
+                "identifier": "DomainName",
+                "columnName": "C2Domain"
               }
             ],
             "entityType": "DNS"
@@ -44,8 +35,8 @@
           {
             "fieldMappings": [
               {
-                "columnName": "SrcIpAddr",
-                "identifier": "Address"
+                "identifier": "Address",
+                "columnName": "SrcIpAddr"
               }
             ],
             "entityType": "IP"
@@ -53,29 +44,38 @@
           {
             "fieldMappings": [
               {
-                "columnName": "SrcHostname",
-                "identifier": "HostName"
+                "identifier": "HostName",
+                "columnName": "SrcHostname"
               }
             ],
             "entityType": "Host"
           }
         ],
-        "triggerThreshold": 0,
-        "description": "'Detects DNS queries for a domain that Privara Unmask recovered as the command-and-control (C2) server of an Android malware sample analysed by your organization in the last 14 days. Only exact domain matches alert (a C2 on a shared platform such as a dynamic DNS name does not match its parent domain).\nC2 servers that the liveness check found unreachable are only matched for 7 days after the analysis. A C2 that was live at the check raises a High severity alert; any other matching C2 raises a Medium severity alert.\nThis rule uses [ASIM](https://aka.ms/AboutASIM) and supports any built-in or custom source that supports the ASIM DNS schema. Without ASIM, replace _Im_Dns with a source table such as DnsEvents (Name, ClientIP) or DeviceNetworkEvents (RemoteUrl).'\n",
-        "status": "Available",
         "alertDetailsOverride": {
           "alertDescriptionFormat": "{{SrcIpAddr}} looked up {{Defanged}}, which Privara Unmask recovered as the C2 server of an Android malware sample ({{FamilyText}}). Open the analysis from the UnmaskAnalysis custom detail (sign-in required) to see the evidence and liveness check.\n",
-          "alertSeverityColumnName": "AlertSeverity",
-          "alertDisplayNameFormat": "DNS query from {{SrcIpAddr}} for Android malware C2 {{Defanged}}"
+          "alertDisplayNameFormat": "DNS query from {{SrcIpAddr}} for Android malware C2 {{Defanged}}",
+          "alertSeverityColumnName": "AlertSeverity"
+        },
+        "customDetails": {
+          "UnmaskJobId": "JobId",
+          "SampleFileName": "FileName",
+          "UnmaskAnalysis": "WebUrl",
+          "C2Defanged": "Defanged",
+          "C2Confidence": "Confidence",
+          "EventStartTime": "EventStartTime",
+          "C2Kind": "Kind",
+          "MalwareFamily": "Family",
+          "QueryCount": "QueryCount",
+          "EventEndTime": "EventEndTime",
+          "SampleSHA256": "SampleSHA256",
+          "C2Liveness": "LivenessState"
         },
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "tactics": [
-          "CommandAndControl"
-        ],
-        "triggerOperator": "gt",
-        "name": "Privara Unmask - DNS query for a recovered Android C2 domain (ASIM DNS)",
+        "severity": "Medium",
+        "queryPeriod": "14d",
+        "status": "Available",
         "query": "let ioc_lookBack = 14d;\nlet unreachable_lookBack = 7d;\nlet dt_lookBack = 1h;\nlet UnmaskC2 = PrivaraUnmaskIndicators_CL\n    | where TimeGenerated > ago(ioc_lookBack)\n    | summarize arg_max(TimeGenerated, *) by IndicatorId\n    // A URL C2 on a domain (e.g. a Telegram or Pastebin dead-drop page) does not make the whole domain the\n    // attacker's: such indicators are matched only by their exact URL (web session rule), never by host.\n    | where HostType == \"domain\" and Kind != \"url\"\n    | where LivenessState != \"unreachable\" or TimeGenerated > ago(unreachable_lookBack)\n    | extend C2Domain = tolower(trim_end(@\"\\.\", Host))\n    | summarize arg_max(TimeGenerated, Defanged, Kind, IsLive, LivenessState, Confidence, Family, SampleSHA256, FileName, JobId, WebUrl) by C2Domain\n    | project-rename RecoveredAt = TimeGenerated;\nlet C2DomainList = toscalar(UnmaskC2 | summarize make_set(C2Domain, 10000));\n_Im_Dns(starttime = ago(dt_lookBack), domain_has_any = C2DomainList)\n| extend C2Domain = tolower(trim_end(@\"\\.\", DnsQuery))\n| where C2Domain in (C2DomainList)\n| summarize EventStartTime = min(TimeGenerated), EventEndTime = max(TimeGenerated), QueryCount = count() by SrcIpAddr, SrcHostname, C2Domain, Dvc, EventVendor, EventProduct\n| join kind=inner UnmaskC2 on C2Domain\n| extend AlertSeverity = iff(IsLive, \"High\", \"Medium\")\n| extend FamilyText = iff(isempty(Family), \"an unidentified family\", Family)\n| project EventStartTime, EventEndTime, QueryCount, SrcIpAddr, SrcHostname, C2Domain, Defanged, Kind, LivenessState, Confidence, Family, FamilyText, SampleSHA256, FileName, JobId, WebUrl, RecoveredAt, Dvc, EventVendor, EventProduct, AlertSeverity\n"
       }
     }

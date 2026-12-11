@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/4b8f6b1e-5a3c-4d7e-9c2a-1f0e8d7c6b5a')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/4b8f6b1e-5a3c-4d7e-9c2a-1f0e8d7c6b5a')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerThreshold": 0,
+        "triggerOperator": "gt",
+        "name": "Databricks - Multiple failed logins from a single IP",
+        "tactics": [
+          "CredentialAccess"
+        ],
+        "description": "Detects ten or more failed Databricks login attempts from one source IP address within an hour. Repeated failures from one address against one or several accounts can indicate password guessing or credential stuffing against the workspace or account console.\n",
+        "queryFrequency": "1h",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SourceIPAddress"
+              }
+            ],
+            "entityType": "IP"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "UserEmail"
+              }
+            ],
+            "entityType": "Account"
+          }
+        ],
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Databricks: {{FailedAttempts}} failed logins from {{SourceIPAddress}}",
+          "alertDescriptionFormat": "{{FailedAttempts}} failed Databricks login attempts from {{SourceIPAddress}} in the last hour."
+        },
+        "customDetails": {
+          "TargetUsers": "TargetUsers",
+          "FailedAttempts": "FailedAttempts",
+          "Workspaces": "Workspaces"
+        },
+        "severity": "Medium",
+        "queryPeriod": "1h",
+        "status": "Available",
+        "query": "DatabricksAudit_CL\n| where ServiceName == \"accounts\" and ActionName has \"login\"\n| where ResponseStatusCode >= 400\n| summarize FailedAttempts = count(), TargetUsers = make_set(UserEmail, 50), Workspaces = make_set(WorkspaceId, 20),\n    StartTime = min(EventTime), EndTime = max(EventTime) by SourceIPAddress\n| where FailedAttempts >= 10\n| extend UserEmail = tostring(TargetUsers[0])\n"
+      }
+    }
+  ]
+}

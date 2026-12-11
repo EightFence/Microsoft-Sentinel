@@ -1,0 +1,70 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/9e2d4c7a-3b1f-4e8d-a6c5-2d9f0b1e7c43')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/9e2d4c7a-3b1f-4e8d-a6c5-2d9f0b1e7c43')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerThreshold": 0,
+        "triggerOperator": "gt",
+        "name": "Databricks - Account or workspace admin privilege granted",
+        "tactics": [
+          "PrivilegeEscalation",
+          "Persistence"
+        ],
+        "description": "Detects a user or service principal being made a Databricks account admin or workspace admin, or being added to the admins group. Administrative access to Databricks grants control over clusters, data access and secrets and should be rare and expected.\n",
+        "queryFrequency": "1h",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "UserEmail"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SourceIPAddress"
+              }
+            ],
+            "entityType": "IP"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "TargetUser"
+              }
+            ],
+            "entityType": "Account"
+          }
+        ],
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Databricks admin privilege granted by {{UserEmail}} ({{ActionName}})"
+        },
+        "customDetails": {
+          "Action": "ActionName",
+          "TargetUser": "TargetUser",
+          "Workspace": "WorkspaceId"
+        },
+        "severity": "Medium",
+        "queryPeriod": "1h",
+        "status": "Available",
+        "query": "DatabricksAudit_CL\n| where ServiceName in (\"accounts\", \"accountsAccessControl\", \"accountsManager\")\n| where ActionName in (\"setAdmin\", \"updateRuleSet\", \"setAccountAdmin\")\n    or (ActionName == \"addPrincipalToGroup\" and tostring(RequestParams.targetGroupName) =~ \"admins\")\n| where ResponseStatusCode < 400\n| extend TargetUser = coalesce(tostring(RequestParams.targetUserName), tostring(RequestParams.user), tostring(RequestParams.targetUserId))\n| project EventTime, WorkspaceId, AccountId, UserEmail, SourceIPAddress, ServiceName, ActionName, TargetUser, RequestParams\n"
+      }
+    }
+  ]
+}

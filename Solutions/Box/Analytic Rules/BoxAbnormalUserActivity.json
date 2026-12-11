@@ -14,28 +14,28 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "triggerThreshold": 0,
+        "triggerOperator": "gt",
+        "name": "Box - Abnormal user activity",
+        "tactics": [
+          "Collection"
+        ],
+        "description": "'Identifies users whose Box activity in the last hour is well above their own hourly average over the previous 14 days.'\n",
         "queryFrequency": "1h",
-        "severity": "Medium",
-        "queryPeriod": "14d",
         "entityMappings": [
           {
             "fieldMappings": [
               {
-                "columnName": "AccountCustomEntity",
-                "identifier": "FullName"
+                "identifier": "FullName",
+                "columnName": "AccountCustomEntity"
               }
             ],
             "entityType": "Account"
           }
         ],
-        "triggerThreshold": 0,
-        "description": "'Identifies users whose Box activity in the last hour is well above their own hourly average over the previous 14 days.'\n",
+        "severity": "Medium",
+        "queryPeriod": "14d",
         "status": "Available",
-        "tactics": [
-          "Collection"
-        ],
-        "triggerOperator": "gt",
-        "name": "Box - Abnormal user activity",
         "query": "let lookback = 14d;\nlet recent = 1h;\nlet min_events = 50;\nlet stdev_factor = 3;\nBoxEvents\n| where EventEndTime between (ago(lookback) .. now())\n| where isnotempty(SrcUserUpn)\n// hourly buckets are aligned to the run time, so the newest bucket is the last hour\n| summarize Events = count(), SrcUserName = take_any(SrcUserName) by SrcUserUpn, Hour = bin_at(EventEndTime, recent, now())\n| extend IsLastHour = Hour >= ago(recent)\n// the baseline is the average over the earlier hours in which the user was active\n| summarize EventsLastHour = sumif(Events, IsLastHour),\n            BaselineHours = countif(not(IsLastHour)),\n            BaselineAvg = avgif(Events, not(IsLastHour)),\n            BaselineStdev = stdevif(Events, not(IsLastHour)),\n            SrcUserName = take_any(SrcUserName)\n            by SrcUserUpn\n// no earlier activity means no baseline, and one earlier hour has no spread, so use zero for both\n| extend BaselineAvg = iff(BaselineHours == 0, 0.0, BaselineAvg),\n         BaselineStdev = iff(BaselineHours < 2, 0.0, BaselineStdev)\n| where EventsLastHour >= min_events and EventsLastHour > BaselineAvg + stdev_factor * BaselineStdev\n| project SrcUserUpn, SrcUserName, EventsLastHour, BaselineAvg = round(BaselineAvg, 2), BaselineStdev = round(BaselineStdev, 2), BaselineHours\n| extend AccountCustomEntity = SrcUserUpn\n"
       }
     }
