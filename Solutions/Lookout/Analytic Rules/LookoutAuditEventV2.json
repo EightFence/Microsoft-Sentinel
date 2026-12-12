@@ -14,17 +14,6 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerThreshold": 0,
-        "triggerOperator": "gt",
-        "name": "Lookout - Critical Audit and Policy Changes (v2)",
-        "suppressionDuration": "PT30M",
-        "tactics": [
-          "DefenseEvasion",
-          "Persistence",
-          "PrivilegeEscalation"
-        ],
-        "description": "'Detects administrative changes in the Lookout console reported by the Lookout Mobile Risk API v2 audit feed: changes to admin accounts, tenancy and enterprise settings, classification, allowlist and denylist policies, smishing and vishing settings, device groups, URL classifications, data exports and admin-initiated device deletions. Routine admin logins and logouts and system-initiated changes are excluded. Changes are grouped into one alert per admin and audit type per run, with the change count, affected targets and attribute changes included.'\n",
-        "queryFrequency": "15m",
         "entityMappings": [
           {
             "fieldMappings": [
@@ -36,41 +25,52 @@
             "entityType": "Account"
           }
         ],
+        "description": "'Detects administrative changes in the Lookout console reported by the Lookout Mobile Risk API v2 audit feed: changes to admin accounts, tenancy and enterprise settings, classification, allowlist and denylist policies, smishing and vishing settings, device groups, URL classifications, data exports and admin-initiated device deletions. Routine admin logins and logouts and system-initiated changes are excluded. Changes are grouped into one alert per admin and audit type per run, with the change count, affected targets and attribute changes included.'\n",
+        "name": "Lookout - Critical Audit and Policy Changes (v2)",
+        "severity": "Medium",
+        "queryFrequency": "15m",
+        "suppressionDuration": "PT30M",
+        "customDetails": {
+          "AuditType": "AuditType",
+          "ChangeSummary": "ChangeSummary",
+          "ChangeCount": "ChangeCount",
+          "ChangeTypes": "ChangeTypes",
+          "ActorType": "ActorType"
+        },
+        "tactics": [
+          "DefenseEvasion",
+          "Persistence",
+          "PrivilegeEscalation"
+        ],
+        "triggerThreshold": 0,
         "alertDetailsOverride": {
           "alertDescriptionFormat": "{{ChangeCount}} {{AuditType}} changes by admin {{ActorGuid}}",
-          "alertDisplayNameFormat": "Lookout admin change: {{ChangeSummary}}",
-          "alertSeverityColumnName": "AlertSeverity"
-        },
-        "customDetails": {
-          "ChangeTypes": "ChangeTypes",
-          "ChangeCount": "ChangeCount",
-          "AuditType": "AuditType",
-          "ActorType": "ActorType",
-          "ChangeSummary": "ChangeSummary"
-        },
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDisplayNameFormat": "Lookout admin change: {{ChangeSummary}}"
         },
         "suppressionEnabled": false,
-        "severity": "Medium",
-        "queryPeriod": "1h",
-        "status": "Available",
-        "query": "let HighImpactAuditTypes = dynamic([\"ADMIN\", \"TENANCY\", \"EXPORT\", \"ENTERPRISE\", \"DENYLIST_POLICY\", \"ALLOWLIST_POLICY\"]);\nlet PolicyAuditTypes = dynamic([\"CLASSIFICATION_POLICY\", \"ENTERPRISE_FEATURE\", \"SMISHING_SETTINGS\", \"VISHING_SETTINGS\", \"PCP_AI_DENYLIST_DOMAIN\", \"URL_CLASSIFICATION\", \"EMAIL_INVITE\", \"DEVICE_GROUP_CHANGE\"]);\nLookoutEvents\n| where ingestion_time() > ago(15m) and ingestion_time() <= now()\n| where EventType == \"AUDIT\"\n| where ActorType == \"ADMIN\"\n| where AuditType in (HighImpactAuditTypes) or AuditType in (PolicyAuditTypes)\n    or (AuditType == \"DEVICE\" and ChangeType == \"DELETED\")\n// One alert per admin and audit type per run: a single console session can emit dozens of policy events\n| summarize\n    TimeGenerated = max(TimeGenerated),\n    ChangeCount = dcount(EventId),\n    ChangeTypes = make_set(ChangeType),\n    Targets = make_set(TargetGuid, 20),\n    AuditAttributeChanges = make_list(AuditAttributeChanges, 20)\n    by ActorGuid, ActorType, AuditType\n| extend\n    AlertSeverity = iff(AuditType in (HighImpactAuditTypes) or AuditType == \"DEVICE\", \"Medium\", \"Low\"),\n    ChangeSummary = case(\n        AuditType == \"ADMIN\", \"Admin account change\",\n        AuditType == \"TENANCY\", \"Tenancy change\",\n        AuditType == \"EXPORT\", \"Data export\",\n        AuditType == \"ENTERPRISE\", \"Enterprise settings change\",\n        AuditType in (\"DENYLIST_POLICY\", \"ALLOWLIST_POLICY\"), \"Allowlist/denylist policy change\",\n        AuditType == \"DEVICE\", \"Device deleted by admin\",\n        AuditType == \"DEVICE_GROUP_CHANGE\", \"Device group change\",\n        AuditType in (PolicyAuditTypes), \"Policy or settings change\",\n        \"Audit change\"\n    )\n| project\n    TimeGenerated,\n    AuditType,\n    ChangeSummary,\n    ChangeCount,\n    ChangeTypes,\n    AlertSeverity,\n    ActorType,\n    ActorGuid,\n    Targets,\n    AuditAttributeChanges\n",
         "incidentConfiguration": {
           "groupingConfiguration": {
             "groupByCustomDetails": [
               "ChangeSummary"
             ],
-            "matchingMethod": "Selected",
             "groupByEntities": [
               "Account"
             ],
+            "matchingMethod": "Selected",
             "reopenClosedIncident": false,
             "enabled": true,
             "lookbackDuration": "P1D"
           },
           "createIncident": true
-        }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "queryPeriod": "1h",
+        "status": "Available",
+        "query": "let HighImpactAuditTypes = dynamic([\"ADMIN\", \"TENANCY\", \"EXPORT\", \"ENTERPRISE\", \"DENYLIST_POLICY\", \"ALLOWLIST_POLICY\"]);\nlet PolicyAuditTypes = dynamic([\"CLASSIFICATION_POLICY\", \"ENTERPRISE_FEATURE\", \"SMISHING_SETTINGS\", \"VISHING_SETTINGS\", \"PCP_AI_DENYLIST_DOMAIN\", \"URL_CLASSIFICATION\", \"EMAIL_INVITE\", \"DEVICE_GROUP_CHANGE\"]);\nLookoutEvents\n| where ingestion_time() > ago(15m) and ingestion_time() <= now()\n| where EventType == \"AUDIT\"\n| where ActorType == \"ADMIN\"\n| where AuditType in (HighImpactAuditTypes) or AuditType in (PolicyAuditTypes)\n    or (AuditType == \"DEVICE\" and ChangeType == \"DELETED\")\n// One alert per admin and audit type per run: a single console session can emit dozens of policy events\n| summarize\n    TimeGenerated = max(TimeGenerated),\n    ChangeCount = dcount(EventId),\n    ChangeTypes = make_set(ChangeType),\n    Targets = make_set(TargetGuid, 20),\n    AuditAttributeChanges = make_list(AuditAttributeChanges, 20)\n    by ActorGuid, ActorType, AuditType\n| extend\n    AlertSeverity = iff(AuditType in (HighImpactAuditTypes) or AuditType == \"DEVICE\", \"Medium\", \"Low\"),\n    ChangeSummary = case(\n        AuditType == \"ADMIN\", \"Admin account change\",\n        AuditType == \"TENANCY\", \"Tenancy change\",\n        AuditType == \"EXPORT\", \"Data export\",\n        AuditType == \"ENTERPRISE\", \"Enterprise settings change\",\n        AuditType in (\"DENYLIST_POLICY\", \"ALLOWLIST_POLICY\"), \"Allowlist/denylist policy change\",\n        AuditType == \"DEVICE\", \"Device deleted by admin\",\n        AuditType == \"DEVICE_GROUP_CHANGE\", \"Device group change\",\n        AuditType in (PolicyAuditTypes), \"Policy or settings change\",\n        \"Audit change\"\n    )\n| project\n    TimeGenerated,\n    AuditType,\n    ChangeSummary,\n    ChangeCount,\n    ChangeTypes,\n    AlertSeverity,\n    ActorType,\n    ActorGuid,\n    Targets,\n    AuditAttributeChanges\n",
+        "triggerOperator": "gt"
       }
     }
   ]

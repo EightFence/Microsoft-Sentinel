@@ -14,15 +14,6 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerThreshold": 0,
-        "triggerOperator": "gt",
-        "name": "XposedOrNot - New Breach Exposure Detected",
-        "tactics": [
-          "InitialAccess",
-          "CredentialAccess"
-        ],
-        "description": "'Creates an incident when XposedOrNot reports a breach exposure that was not previously seen for a monitored domain.\nThe first sync of each domain is treated as a baseline, so historical breaches of a newly verified domain do not raise incidents.\nBreaches added to XposedOrNot in the last 7 days are always reported, so the first breach of a previously clean domain is not missed.'\n",
-        "queryFrequency": "1h",
         "entityMappings": [
           {
             "fieldMappings": [
@@ -34,37 +25,46 @@
             "entityType": "DNS"
           }
         ],
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "{{ExposedEmailCount}} email addresses on {{Domain}} were found in the {{BreachName}} breach. See the alert custom details for the password risk.",
-          "alertDisplayNameFormat": "New breach exposure: {{BreachName}} affects {{Domain}}",
-          "alertSeverityColumnName": "Severity"
-        },
+        "description": "'Creates an incident when XposedOrNot reports a breach exposure that was not previously seen for a monitored domain.\nThe first sync of each domain is treated as a baseline, so historical breaches of a newly verified domain do not raise incidents.\nBreaches added to XposedOrNot in the last 7 days are always reported, so the first breach of a previously clean domain is not missed.'\n",
+        "name": "XposedOrNot - New Breach Exposure Detected",
+        "severity": "Medium",
+        "queryFrequency": "1h",
+        "suppressionDuration": "1h",
         "customDetails": {
-          "BreachName": "BreachName",
-          "PasswordRisk": "PasswordRisk",
           "BreachedDate": "BreachedDate",
+          "PasswordRisk": "PasswordRisk",
+          "BreachName": "BreachName",
           "ExposedEmailCount": "ExposedEmailCount"
         },
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
+        "tactics": [
+          "InitialAccess",
+          "CredentialAccess"
+        ],
+        "triggerThreshold": 0,
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{ExposedEmailCount}} email addresses on {{Domain}} were found in the {{BreachName}} breach. See the alert custom details for the password risk.",
+          "alertSeverityColumnName": "Severity",
+          "alertDisplayNameFormat": "New breach exposure: {{BreachName}} affects {{Domain}}"
         },
-        "suppressionEnabled": false,
-        "severity": "Medium",
-        "queryPeriod": "14d",
-        "suppressionDuration": "1h",
-        "query": "let lookback = 14d;\nlet window = 1h;\nlet baselineGrace = 30m;\nlet recentBreach = 7d;\nlet Exposures = XposedOrNotExposures_CL\n    | where TimeGenerated > ago(lookback)\n    | extend IngestedAt = ingestion_time()\n    | summarize FirstSeen = min(IngestedAt) by Domain, Email, BreachName;\nlet DomainBaseline = Exposures\n    | summarize DomainFirstSeen = min(FirstSeen) by Domain;\nlet Catalog = XposedOrNotBreachCatalog_CL\n    | where TimeGenerated > ago(lookback)\n    | summarize arg_max(TimeGenerated, BreachedDate, AddedDate, PasswordRisk, ExposedData, ExposedRecords) by BreachName\n    | project-away TimeGenerated;\nExposures\n| where FirstSeen > ago(window)\n| join kind=inner DomainBaseline on Domain\n| join kind=leftouter Catalog on BreachName\n| where FirstSeen > DomainFirstSeen + baselineGrace or AddedDate > ago(recentBreach)\n| extend PasswordRisk = iff(isempty(PasswordRisk), \"unknown\", PasswordRisk)\n| extend ExposedDataTypes = strcat_array(ExposedData, \"; \")\n| summarize\n    TimeGenerated = max(FirstSeen),\n    ExposedEmailCount = dcount(Email),\n    ExposedEmails = strcat_array(make_set(Email, 25), \", \")\n    by Domain, BreachName, BreachedDate, AddedDate, PasswordRisk, ExposedDataTypes, ExposedRecords\n| extend Severity = iff(PasswordRisk in (\"plaintext\", \"easytocrack\"), \"High\", \"Medium\")\n| project TimeGenerated, Domain, BreachName, BreachedDate, AddedDate, PasswordRisk, Severity, ExposedEmailCount, ExposedEmails, ExposedDataTypes, ExposedRecords\n",
         "incidentConfiguration": {
           "groupingConfiguration": {
             "groupByCustomDetails": [
               "BreachName"
             ],
-            "reopenClosedIncident": false,
             "lookbackDuration": "P1D",
-            "enabled": true,
-            "matchingMethod": "Selected"
+            "reopenClosedIncident": false,
+            "matchingMethod": "Selected",
+            "enabled": true
           },
           "createIncident": true
-        }
+        },
+        "suppressionEnabled": false,
+        "queryPeriod": "14d",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "query": "let lookback = 14d;\nlet window = 1h;\nlet baselineGrace = 30m;\nlet recentBreach = 7d;\nlet Exposures = XposedOrNotExposures_CL\n    | where TimeGenerated > ago(lookback)\n    | extend IngestedAt = ingestion_time()\n    | summarize FirstSeen = min(IngestedAt) by Domain, Email, BreachName;\nlet DomainBaseline = Exposures\n    | summarize DomainFirstSeen = min(FirstSeen) by Domain;\nlet Catalog = XposedOrNotBreachCatalog_CL\n    | where TimeGenerated > ago(lookback)\n    | summarize arg_max(TimeGenerated, BreachedDate, AddedDate, PasswordRisk, ExposedData, ExposedRecords) by BreachName\n    | project-away TimeGenerated;\nExposures\n| where FirstSeen > ago(window)\n| join kind=inner DomainBaseline on Domain\n| join kind=leftouter Catalog on BreachName\n| where FirstSeen > DomainFirstSeen + baselineGrace or AddedDate > ago(recentBreach)\n| extend PasswordRisk = iff(isempty(PasswordRisk), \"unknown\", PasswordRisk)\n| extend ExposedDataTypes = strcat_array(ExposedData, \"; \")\n| summarize\n    TimeGenerated = max(FirstSeen),\n    ExposedEmailCount = dcount(Email),\n    ExposedEmails = strcat_array(make_set(Email, 25), \", \")\n    by Domain, BreachName, BreachedDate, AddedDate, PasswordRisk, ExposedDataTypes, ExposedRecords\n| extend Severity = iff(PasswordRisk in (\"plaintext\", \"easytocrack\"), \"High\", \"Medium\")\n| project TimeGenerated, Domain, BreachName, BreachedDate, AddedDate, PasswordRisk, Severity, ExposedEmailCount, ExposedEmails, ExposedDataTypes, ExposedRecords\n",
+        "triggerOperator": "gt"
       }
     }
   ]
