@@ -14,21 +14,42 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "tactics": [
+          "CredentialAccess",
+          "DefenseEvasion",
+          "Persistence"
+        ],
+        "queryFrequency": "1h",
+        "name": "Entra ID security defaults disabled",
+        "description": "Identifies when security defaults are turned off in Microsoft Entra ID.\nSecurity defaults require all users to register for MFA, require MFA for administrators and when necessary for users, protect access to the Azure portal and other management tools, and block legacy authentication and device code flow.\nAn attacker with the Conditional Access Administrator role or higher can turn them off so that stolen passwords work without MFA.\nTurning them off is also a normal step when moving to Conditional Access, so check for a planned change.\nThe alert shows the setting before and after the change.\nRef: https://learn.microsoft.com/entra/fundamentals/security-defaults\n",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "severity": "Medium",
+        "status": "InPreview",
+        "customDetails": {
+          "TargetType": "TargetResourceType",
+          "Operation": "OperationName",
+          "TargetName": "TargetResourceName",
+          "InitiatingApp": "InitiatingAppName",
+          "EnabledAfter": "SecurityDefaultsEnabledAfter",
+          "EnabledBefore": "SecurityDefaultsEnabledBefore"
+        },
         "entityMappings": [
           {
             "entityType": "Account",
             "fieldMappings": [
               {
-                "identifier": "FullName",
-                "columnName": "InitiatingUserPrincipalName"
+                "columnName": "InitiatingUserPrincipalName",
+                "identifier": "FullName"
               },
               {
-                "identifier": "Name",
-                "columnName": "InitiatingAccountName"
+                "columnName": "InitiatingAccountName",
+                "identifier": "Name"
               },
               {
-                "identifier": "UPNSuffix",
-                "columnName": "InitiatingAccountUPNSuffix"
+                "columnName": "InitiatingAccountUPNSuffix",
+                "identifier": "UPNSuffix"
               }
             ]
           },
@@ -36,8 +57,8 @@
             "entityType": "Account",
             "fieldMappings": [
               {
-                "identifier": "AadUserId",
-                "columnName": "InitiatingAadUserId"
+                "columnName": "InitiatingAadUserId",
+                "identifier": "AadUserId"
               }
             ]
           },
@@ -45,38 +66,25 @@
             "entityType": "IP",
             "fieldMappings": [
               {
-                "identifier": "Address",
-                "columnName": "InitiatingIPAddress"
+                "columnName": "InitiatingIPAddress",
+                "identifier": "Address"
               }
             ]
           }
         ],
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
-        "triggerThreshold": 0,
-        "name": "Entra ID security defaults disabled",
-        "triggerOperator": "gt",
-        "severity": "Medium",
-        "customDetails": {
-          "EnabledAfter": "SecurityDefaultsEnabledAfter",
-          "TargetName": "TargetResourceName",
-          "EnabledBefore": "SecurityDefaultsEnabledBefore",
-          "Operation": "OperationName",
-          "TargetType": "TargetResourceType",
-          "InitiatingApp": "InitiatingAppName"
-        },
-        "queryFrequency": "1h",
         "queryPeriod": "2h",
+        "triggerOperator": "gt",
+        "query": "AuditLogs\n| where TimeGenerated > ago(2h)\n| where ingestion_time() > ago(1h)\n| where OperationName =~ \"Update security defaults\"\n| where Result !~ \"failure\"\n| extend InitiatingAppName = tostring(InitiatedBy.app.displayName)\n| extend InitiatingAppServicePrincipalId = tostring(InitiatedBy.app.servicePrincipalId)\n| extend InitiatingUserPrincipalName = tostring(InitiatedBy.user.userPrincipalName)\n| extend InitiatingAadUserId = tostring(InitiatedBy.user.id)\n| extend InitiatingIPAddress = tostring(iff(isnotempty(InitiatedBy.user.ipAddress), InitiatedBy.user.ipAddress, InitiatedBy.app.ipAddress))\n| extend InitiatingAccountName = tostring(split(InitiatingUserPrincipalName, \"@\")[0]), InitiatingAccountUPNSuffix = tostring(split(InitiatingUserPrincipalName, \"@\")[1])\n| extend TargetResourceName = tostring(TargetResources[0].displayName)\n| extend TargetResourceType = tostring(TargetResources[0].type)\n| extend ModifiedProperties = TargetResources[0].modifiedProperties\n| mv-apply Property = ModifiedProperties on (\n    extend PropertyOld = parse_json(tostring(Property.oldValue)), PropertyNew = parse_json(tostring(Property.newValue))\n    | where isnotempty(tostring(PropertyNew.isEnabled)) or isnotempty(tostring(PropertyOld.isEnabled))\n    | project SecurityDefaultsEnabledBefore = tostring(PropertyOld.isEnabled), SecurityDefaultsEnabledAfter = tostring(PropertyNew.isEnabled)\n    | extend IsDisableChange = iff(SecurityDefaultsEnabledAfter =~ \"false\" and not(SecurityDefaultsEnabledBefore =~ \"false\"), 1, 0)\n    | top 1 by IsDisableChange desc\n    | project-away IsDisableChange\n  )\n| where SecurityDefaultsEnabledAfter =~ \"false\"\n| where not(SecurityDefaultsEnabledBefore =~ \"false\")\n| project-reorder TimeGenerated, OperationName, TargetResourceName, TargetResourceType, SecurityDefaultsEnabledBefore, SecurityDefaultsEnabledAfter, InitiatingUserPrincipalName, InitiatingAppName, InitiatingIPAddress, ModifiedProperties\n",
+        "triggerThreshold": 0,
         "metadata": {
+          "author": {
+            "name": "descambiado"
+          },
           "support": {
             "tier": "Community"
           },
           "source": {
             "kind": "Community"
-          },
-          "author": {
-            "name": "descambiado"
           },
           "categories": {
             "domains": [
@@ -84,15 +92,7 @@
               "Identity"
             ]
           }
-        },
-        "description": "Identifies when security defaults are turned off in Microsoft Entra ID.\nSecurity defaults require all users to register for MFA, require MFA for administrators and when necessary for users, protect access to the Azure portal and other management tools, and block legacy authentication and device code flow.\nAn attacker with the Conditional Access Administrator role or higher can turn them off so that stolen passwords work without MFA.\nTurning them off is also a normal step when moving to Conditional Access, so check for a planned change.\nThe alert shows the setting before and after the change.\nRef: https://learn.microsoft.com/entra/fundamentals/security-defaults\n",
-        "status": "InPreview",
-        "tactics": [
-          "CredentialAccess",
-          "DefenseEvasion",
-          "Persistence"
-        ],
-        "query": "AuditLogs\n| where TimeGenerated > ago(2h)\n| where ingestion_time() > ago(1h)\n| where OperationName =~ \"Update security defaults\"\n| where Result !~ \"failure\"\n| extend InitiatingAppName = tostring(InitiatedBy.app.displayName)\n| extend InitiatingAppServicePrincipalId = tostring(InitiatedBy.app.servicePrincipalId)\n| extend InitiatingUserPrincipalName = tostring(InitiatedBy.user.userPrincipalName)\n| extend InitiatingAadUserId = tostring(InitiatedBy.user.id)\n| extend InitiatingIPAddress = tostring(iff(isnotempty(InitiatedBy.user.ipAddress), InitiatedBy.user.ipAddress, InitiatedBy.app.ipAddress))\n| extend InitiatingAccountName = tostring(split(InitiatingUserPrincipalName, \"@\")[0]), InitiatingAccountUPNSuffix = tostring(split(InitiatingUserPrincipalName, \"@\")[1])\n| extend TargetResourceName = tostring(TargetResources[0].displayName)\n| extend TargetResourceType = tostring(TargetResources[0].type)\n| extend ModifiedProperties = TargetResources[0].modifiedProperties\n| mv-apply Property = ModifiedProperties on (\n    extend PropertyOld = parse_json(tostring(Property.oldValue)), PropertyNew = parse_json(tostring(Property.newValue))\n    | where isnotempty(tostring(PropertyNew.isEnabled)) or isnotempty(tostring(PropertyOld.isEnabled))\n    | project SecurityDefaultsEnabledBefore = tostring(PropertyOld.isEnabled), SecurityDefaultsEnabledAfter = tostring(PropertyNew.isEnabled)\n    | extend IsDisableChange = iff(SecurityDefaultsEnabledAfter =~ \"false\" and not(SecurityDefaultsEnabledBefore =~ \"false\"), 1, 0)\n    | top 1 by IsDisableChange desc\n    | project-away IsDisableChange\n  )\n| where SecurityDefaultsEnabledAfter =~ \"false\"\n| where not(SecurityDefaultsEnabledBefore =~ \"false\")\n| project-reorder TimeGenerated, OperationName, TargetResourceName, TargetResourceType, SecurityDefaultsEnabledBefore, SecurityDefaultsEnabledAfter, InitiatingUserPrincipalName, InitiatingAppName, InitiatingIPAddress, ModifiedProperties\n"
+        }
       }
     }
   ]
