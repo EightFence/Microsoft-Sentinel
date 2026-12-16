@@ -14,15 +14,43 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "severity": "Medium",
+        "queryPeriod": "14d",
+        "triggerThreshold": 0,
+        "alertDetailsOverride": {
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDisplayNameFormat": "TajApps Android C2: {{SourceIP}} reached {{Defanged}} ({{Family}})",
+          "alertDescriptionFormat": "{{SourceIP}} sent traffic to {{Defanged}}, a live Android malware C2 server in the TAJ APPS Android C2 Feed ({{Family}}). Check the Actions detail to see whether your firewall or proxy blocked it.\n"
+        },
         "tactics": [
           "CommandAndControl"
         ],
+        "description": "'Detects firewall and web proxy events in CommonSecurityLog (CEF: Palo Alto Networks, Fortinet, Check Point, Zscaler, Cisco and others) to an IP address, domain or URL that the TAJ APPS Android C2 Feed lists as a live command-and-control (C2) server of Android malware. IP indicators with a port match only that port; URL indicators match that URL only. Blocked attempts are included and shown in the Actions detail. Only live C2 indicators of the TAJ APPS Android C2 Feed are used (threat intelligence source \"TAJ APPS Android C2 Feed\", active, not revoked, not expired); delivery sites and payload hashes have their own rules. Historical (dead) C2s are never used in this rule: their addresses are often reassigned. Severity follows the feed confidence: 80 or more High, 50 to 79 Medium, below 50 Low.'\n",
+        "customDetails": {
+          "C2Confidence": "Confidence",
+          "DeviceProduct": "DeviceProduct",
+          "C2FirstSeen": "FirstSeen",
+          "MatchedOn": "MatchedOn",
+          "SampleSHA256": "SampleSHA256",
+          "MalwareFamily": "Family",
+          "DestinationPort": "DestinationPort",
+          "EventStartTime": "EventStartTime",
+          "EventCount": "EventCount",
+          "C2Defanged": "Defanged",
+          "IndicatorSource": "Source",
+          "FeedStixId": "StixId"
+        },
+        "status": "Available",
+        "triggerOperator": "gt",
+        "query": "let dt_lookBack = 1h;\nlet TajC2 = ThreatIntelIndicators\n    | where TimeGenerated > ago(14d) and SourceSystem == \"TAJ APPS Android C2 Feed\"\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted != true and tobool(Data.revoked) != true and (isnull(ValidUntil) or ValidUntil > now())\n    | extend Labels = Data.labels\n    | where tostring(Labels) !has \"historical\"\n    | extend C2Ip = extract(@\"(?:ipv4-addr:value|dst_ref\\.value)\\s*=\\s*'([0-9.]+)'\", 1, Pattern),\n        C2Port = toint(extract(@\"dst_port\\s*=\\s*([0-9]+)\", 1, Pattern)),\n        C2Domain = tolower(extract(@\"domain-name:value\\s*=\\s*'([^']+)'\", 1, Pattern)),\n        C2Url = extract(@\"url:value\\s*=\\s*'([^']+)'\", 1, Pattern),\n        FileSHA256 = tolower(extract(@\"file:hashes\\.'?SHA-?256'?\\s*=\\s*'([0-9a-fA-F]{64})'\", 1, Pattern)),\n        LabelText = tostring(Labels)\n    | extend ContextLabels = extract_all(@'\"((?:country|brand):[^\"]+)\"', LabelText),\n        TargetCountries = extract_all(@'\"country:([A-Za-z][A-Za-z])\"', LabelText),\n        Brands = extract_all(@'\"brand:([^\"]+)\"', LabelText)\n    | extend ContextLabels = iff(isnull(ContextLabels), dynamic([]), ContextLabels),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries),\n        Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend IndicatorClass = case(set_has_element(Labels, \"delivery\"), \"delivery\", set_has_element(Labels, \"payload\") or isnotempty(FileSHA256), \"payload\", \"c2\"),\n        C2Value = coalesce(C2Url, C2Domain, iff(isnotempty(C2Ip) and isnotnull(C2Port), strcat(C2Ip, \":\", C2Port), C2Ip), FileSHA256),\n        Family = tostring(set_difference(Labels, dynamic([\"android\", \"c2\", \"delivery\", \"payload\", \"live\", \"historical\", \"publicly-known\", \"first-found\",  \"revived\", \"unconfirmed\", \"no-longer-live\", \"unattributed\"]), ContextLabels)[0]),\n        SampleSHA256 = iff(isnotempty(FileSHA256), FileSHA256, tolower(extract(@\"([0-9a-fA-F]{64})\", 1, tostring(Data.external_references)))),\n        StixId = tostring(Data.id), FirstFound = set_has_element(Labels, \"first-found\")\n    | where isnotempty(C2Value)\n    | extend Family = iff(isempty(Family), \"unattributed\", Family),\n        Defanged = replace_string(replace_string(C2Value, \".\", \"[.]\"), \"http\", \"hxxp\"),\n        Confidence = toint(Confidence), FirstSeen = Created, PublishedAt = Created, Source = \"Threat intelligence\"\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source\n    | where IndicatorClass == \"c2\";\nlet TajWeb = TajC2\n    | where isnotempty(C2Url) or isnotempty(C2Domain)\n    | extend C2Host = iff(isnotempty(C2Domain), C2Domain, tolower(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, C2Url))),\n        C2UrlBare = tolower(replace_regex(C2Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\"));\nlet IpList = toscalar(TajC2 | where isnotempty(C2Ip) | summarize make_set(C2Ip, 10000));\nlet HostList = toscalar(TajWeb | summarize make_set(C2Host, 10000));\nlet Events = CommonSecurityLog\n    | where TimeGenerated > ago(dt_lookBack)\n    | extend UrlHost = tolower(coalesce(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, RequestURL), DestinationHostName))\n    | where DestinationIP in (IpList) or UrlHost in (HostList);\nlet IpHits = Events\n    | where DestinationIP in (IpList)\n    | join kind=inner (TajC2 | where isnotempty(C2Ip)) on $left.DestinationIP == $right.C2Ip\n    | where isnull(C2Port) or DestinationPort == C2Port\n    | extend MatchedOn = \"IP address\", C2Host = C2Ip;\nlet HostHits = Events\n    | where UrlHost in (HostList)\n    | join kind=inner TajWeb on $left.UrlHost == $right.C2Host\n    | where isempty(C2Url) or tolower(replace_regex(RequestURL, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\")) startswith C2UrlBare\n    | extend MatchedOn = \"Domain or URL\";\nunion IpHits, HostHits\n| summarize EventStartTime = min(TimeGenerated), EventEndTime = max(TimeGenerated), EventCount = count(), Actions = make_set(DeviceAction, 10), DestinationPort = take_any(DestinationPort), RequestURL = take_any(RequestURL) by SourceIP, SourceHostName, C2Value, Defanged, C2Host, MatchedOn, Family, Confidence, SampleSHA256, StixId, Source, FirstSeen, DeviceVendor, DeviceProduct\n| extend AlertSeverity = case(Confidence >= 80, \"High\", Confidence >= 50, \"Medium\", \"Low\"), C2Ip = iff(MatchedOn == \"IP address\", C2Host, \"\"), C2Domain = iff(MatchedOn == \"IP address\", \"\", C2Host)\n| project EventStartTime, EventEndTime, EventCount, SourceIP, SourceHostName, C2Value, Defanged, C2Ip, C2Domain, DestinationPort, RequestURL, MatchedOn, Actions, DeviceVendor, DeviceProduct, Family, Confidence, SampleSHA256, StixId, Source, FirstSeen, AlertSeverity\n",
+        "queryFrequency": "1h",
+        "name": "TAJ APPS Android C2 Feed - Firewall or proxy traffic to an Android malware C2 (CommonSecurityLog)",
         "entityMappings": [
           {
             "fieldMappings": [
               {
-                "columnName": "SourceIP",
-                "identifier": "Address"
+                "identifier": "Address",
+                "columnName": "SourceIP"
               }
             ],
             "entityType": "IP"
@@ -30,8 +58,8 @@
           {
             "fieldMappings": [
               {
-                "columnName": "SourceHostName",
-                "identifier": "HostName"
+                "identifier": "HostName",
+                "columnName": "SourceHostName"
               }
             ],
             "entityType": "Host"
@@ -39,8 +67,8 @@
           {
             "fieldMappings": [
               {
-                "columnName": "C2Ip",
-                "identifier": "Address"
+                "identifier": "Address",
+                "columnName": "C2Ip"
               }
             ],
             "entityType": "IP"
@@ -48,44 +76,16 @@
           {
             "fieldMappings": [
               {
-                "columnName": "C2Domain",
-                "identifier": "DomainName"
+                "identifier": "DomainName",
+                "columnName": "C2Domain"
               }
             ],
             "entityType": "DNS"
           }
         ],
-        "description": "'Detects firewall and web proxy events in CommonSecurityLog (CEF: Palo Alto Networks, Fortinet, Check Point, Zscaler, Cisco and others) to an IP address, domain or URL that the TAJ APPS Android C2 Feed lists as a live command-and-control (C2) server of Android malware. IP indicators with a port match only that port; URL indicators match that URL only. Blocked attempts are included and shown in the Actions detail. Only live C2 indicators of the TAJ APPS Android C2 Feed are used (threat intelligence source \"TAJ APPS Android C2 Feed\", active, not revoked, not expired); delivery sites and payload hashes have their own rules. Historical (dead) C2s are never used in this rule: their addresses are often reassigned. Severity follows the feed confidence: 80 or more High, 50 to 79 Medium, below 50 Low.'\n",
-        "queryFrequency": "1h",
-        "customDetails": {
-          "MatchedOn": "MatchedOn",
-          "IndicatorSource": "Source",
-          "C2FirstSeen": "FirstSeen",
-          "EventStartTime": "EventStartTime",
-          "C2Defanged": "Defanged",
-          "EventCount": "EventCount",
-          "DeviceProduct": "DeviceProduct",
-          "C2Confidence": "Confidence",
-          "MalwareFamily": "Family",
-          "FeedStixId": "StixId",
-          "SampleSHA256": "SampleSHA256",
-          "DestinationPort": "DestinationPort"
-        },
-        "name": "TAJ APPS Android C2 Feed - Firewall or proxy traffic to an Android malware C2 (CommonSecurityLog)",
-        "triggerThreshold": 0,
-        "query": "let dt_lookBack = 1h;\nlet TajC2 = ThreatIntelIndicators\n    | where TimeGenerated > ago(14d) and SourceSystem == \"TAJ APPS Android C2 Feed\"\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted != true and tobool(Data.revoked) != true and (isnull(ValidUntil) or ValidUntil > now())\n    | extend Labels = Data.labels\n    | where tostring(Labels) !has \"historical\"\n    | extend C2Ip = extract(@\"(?:ipv4-addr:value|dst_ref\\.value)\\s*=\\s*'([0-9.]+)'\", 1, Pattern),\n        C2Port = toint(extract(@\"dst_port\\s*=\\s*([0-9]+)\", 1, Pattern)),\n        C2Domain = tolower(extract(@\"domain-name:value\\s*=\\s*'([^']+)'\", 1, Pattern)),\n        C2Url = extract(@\"url:value\\s*=\\s*'([^']+)'\", 1, Pattern),\n        FileSHA256 = tolower(extract(@\"file:hashes\\.'?SHA-?256'?\\s*=\\s*'([0-9a-fA-F]{64})'\", 1, Pattern)),\n        LabelText = tostring(Labels)\n    | extend ContextLabels = extract_all(@'\"((?:country|brand):[^\"]+)\"', LabelText),\n        TargetCountries = extract_all(@'\"country:([A-Za-z][A-Za-z])\"', LabelText),\n        Brands = extract_all(@'\"brand:([^\"]+)\"', LabelText)\n    | extend ContextLabels = iff(isnull(ContextLabels), dynamic([]), ContextLabels),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries),\n        Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend IndicatorClass = case(set_has_element(Labels, \"delivery\"), \"delivery\", set_has_element(Labels, \"payload\") or isnotempty(FileSHA256), \"payload\", \"c2\"),\n        C2Value = coalesce(C2Url, C2Domain, iff(isnotempty(C2Ip) and isnotnull(C2Port), strcat(C2Ip, \":\", C2Port), C2Ip), FileSHA256),\n        Family = tostring(set_difference(Labels, dynamic([\"android\", \"c2\", \"delivery\", \"payload\", \"live\", \"historical\", \"publicly-known\", \"first-found\",  \"revived\", \"unconfirmed\", \"no-longer-live\", \"unattributed\"]), ContextLabels)[0]),\n        SampleSHA256 = iff(isnotempty(FileSHA256), FileSHA256, tolower(extract(@\"([0-9a-fA-F]{64})\", 1, tostring(Data.external_references)))),\n        StixId = tostring(Data.id), FirstFound = set_has_element(Labels, \"first-found\")\n    | where isnotempty(C2Value)\n    | extend Family = iff(isempty(Family), \"unattributed\", Family),\n        Defanged = replace_string(replace_string(C2Value, \".\", \"[.]\"), \"http\", \"hxxp\"),\n        Confidence = toint(Confidence), FirstSeen = Created, PublishedAt = Created, Source = \"Threat intelligence\"\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source\n    | where IndicatorClass == \"c2\";\nlet TajWeb = TajC2\n    | where isnotempty(C2Url) or isnotempty(C2Domain)\n    | extend C2Host = iff(isnotempty(C2Domain), C2Domain, tolower(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, C2Url))),\n        C2UrlBare = tolower(replace_regex(C2Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\"));\nlet IpList = toscalar(TajC2 | where isnotempty(C2Ip) | summarize make_set(C2Ip, 10000));\nlet HostList = toscalar(TajWeb | summarize make_set(C2Host, 10000));\nlet Events = CommonSecurityLog\n    | where TimeGenerated > ago(dt_lookBack)\n    | extend UrlHost = tolower(coalesce(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, RequestURL), DestinationHostName))\n    | where DestinationIP in (IpList) or UrlHost in (HostList);\nlet IpHits = Events\n    | where DestinationIP in (IpList)\n    | join kind=inner (TajC2 | where isnotempty(C2Ip)) on $left.DestinationIP == $right.C2Ip\n    | where isnull(C2Port) or DestinationPort == C2Port\n    | extend MatchedOn = \"IP address\", C2Host = C2Ip;\nlet HostHits = Events\n    | where UrlHost in (HostList)\n    | join kind=inner TajWeb on $left.UrlHost == $right.C2Host\n    | where isempty(C2Url) or tolower(replace_regex(RequestURL, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\")) startswith C2UrlBare\n    | extend MatchedOn = \"Domain or URL\";\nunion IpHits, HostHits\n| summarize EventStartTime = min(TimeGenerated), EventEndTime = max(TimeGenerated), EventCount = count(), Actions = make_set(DeviceAction, 10), DestinationPort = take_any(DestinationPort), RequestURL = take_any(RequestURL) by SourceIP, SourceHostName, C2Value, Defanged, C2Host, MatchedOn, Family, Confidence, SampleSHA256, StixId, Source, FirstSeen, DeviceVendor, DeviceProduct\n| extend AlertSeverity = case(Confidence >= 80, \"High\", Confidence >= 50, \"Medium\", \"Low\"), C2Ip = iff(MatchedOn == \"IP address\", C2Host, \"\"), C2Domain = iff(MatchedOn == \"IP address\", \"\", C2Host)\n| project EventStartTime, EventEndTime, EventCount, SourceIP, SourceHostName, C2Value, Defanged, C2Ip, C2Domain, DestinationPort, RequestURL, MatchedOn, Actions, DeviceVendor, DeviceProduct, Family, Confidence, SampleSHA256, StixId, Source, FirstSeen, AlertSeverity\n",
-        "severity": "Medium",
-        "status": "Available",
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
-        },
-        "triggerOperator": "gt",
-        "alertDetailsOverride": {
-          "alertDisplayNameFormat": "TajApps Android C2: {{SourceIP}} reached {{Defanged}} ({{Family}})",
-          "alertDescriptionFormat": "{{SourceIP}} sent traffic to {{Defanged}}, a live Android malware C2 server in the TAJ APPS Android C2 Feed ({{Family}}). Check the Actions detail to see whether your firewall or proxy blocked it.\n",
-          "alertSeverityColumnName": "AlertSeverity"
-        },
-        "queryPeriod": "14d"
+        }
       }
     }
   ]

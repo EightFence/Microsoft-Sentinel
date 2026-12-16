@@ -14,16 +14,30 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "severity": "Low",
+        "queryPeriod": "1h",
+        "triggerThreshold": 0,
         "tactics": [
           "Persistence",
           "CredentialAccess"
         ],
+        "description": "Detects a Databricks personal access token being created with a lifetime longer than 90 days or with no expiry. Long-lived tokens outlive the session controls applied to interactive logins and are a common persistence mechanism after an account compromise.\n",
+        "customDetails": {
+          "TokenComment": "TokenComment",
+          "Expires": "Expires",
+          "LifetimeDays": "LifetimeDays"
+        },
+        "status": "Available",
+        "triggerOperator": "gt",
+        "query": "DatabricksAudit_CL\n| where ServiceName in (\"accounts\", \"tokens\") and ActionName in (\"generateDbToken\", \"tokenCreated\")\n| where ResponseStatusCode < 400\n| extend ExpiryMs = tolong(RequestParams.tokenExpirationTime)\n| extend Expires = iff(isnotnull(ExpiryMs) and ExpiryMs > 0, unixtime_milliseconds_todatetime(ExpiryMs), datetime(null))\n| extend LifetimeDays = iff(isnotnull(Expires), datetime_diff(\"day\", Expires, EventTime), -1)\n| where LifetimeDays < 0 or LifetimeDays > 90\n| extend TokenComment = tostring(RequestParams.comment)\n| project EventTime, WorkspaceId, UserEmail, SourceIPAddress, ActionName, LifetimeDays, Expires, TokenComment\n",
+        "queryFrequency": "1h",
+        "name": "Databricks - Personal access token created with long or no expiry",
         "entityMappings": [
           {
             "fieldMappings": [
               {
-                "columnName": "UserEmail",
-                "identifier": "FullName"
+                "identifier": "FullName",
+                "columnName": "UserEmail"
               }
             ],
             "entityType": "Account"
@@ -31,27 +45,13 @@
           {
             "fieldMappings": [
               {
-                "columnName": "SourceIPAddress",
-                "identifier": "Address"
+                "identifier": "Address",
+                "columnName": "SourceIPAddress"
               }
             ],
             "entityType": "IP"
           }
-        ],
-        "description": "Detects a Databricks personal access token being created with a lifetime longer than 90 days or with no expiry. Long-lived tokens outlive the session controls applied to interactive logins and are a common persistence mechanism after an account compromise.\n",
-        "queryFrequency": "1h",
-        "customDetails": {
-          "Expires": "Expires",
-          "LifetimeDays": "LifetimeDays",
-          "TokenComment": "TokenComment"
-        },
-        "name": "Databricks - Personal access token created with long or no expiry",
-        "triggerThreshold": 0,
-        "query": "DatabricksAudit_CL\n| where ServiceName in (\"accounts\", \"tokens\") and ActionName in (\"generateDbToken\", \"tokenCreated\")\n| where ResponseStatusCode < 400\n| extend ExpiryMs = tolong(RequestParams.tokenExpirationTime)\n| extend Expires = iff(isnotnull(ExpiryMs) and ExpiryMs > 0, unixtime_milliseconds_todatetime(ExpiryMs), datetime(null))\n| extend LifetimeDays = iff(isnotnull(Expires), datetime_diff(\"day\", Expires, EventTime), -1)\n| where LifetimeDays < 0 or LifetimeDays > 90\n| extend TokenComment = tostring(RequestParams.comment)\n| project EventTime, WorkspaceId, UserEmail, SourceIPAddress, ActionName, LifetimeDays, Expires, TokenComment\n",
-        "severity": "Low",
-        "status": "Available",
-        "triggerOperator": "gt",
-        "queryPeriod": "1h"
+        ]
       }
     }
   ]
