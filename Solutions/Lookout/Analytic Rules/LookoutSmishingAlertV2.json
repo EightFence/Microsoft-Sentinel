@@ -14,84 +14,84 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "severity": "High",
-        "queryPeriod": "15m",
-        "triggerThreshold": 0,
-        "alertDetailsOverride": {
-          "alertSeverityColumnName": "AlertSeverity",
-          "alertDisplayNameFormat": "Lookout smishing alert: {{ThreatCategory}}",
-          "alertDescriptionFormat": "{{SmishingAlertType}} ({{SmishingAlertCategory}}) for {{DeviceEmailAddress}}"
-        },
+        "suppressionDuration": "PT1H",
         "tactics": [
           "InitialAccess",
           "CredentialAccess",
           "Collection"
         ],
-        "description": "'Detects new smishing (SMS phishing) alerts from Lookout Mobile Risk API v2, including fraud detections, embedded phishing URLs and suspicious-intent messages. Fraud and URL detections are raised as High severity, suspicious detections as Medium. The impersonated employee, sender and phishing URL are included when Lookout reports them.'\n",
-        "customDetails": {
-          "SenderId": "SmishingSenderId",
-          "SmishAlertType": "SmishingAlertType",
-          "ThreatCategory": "ThreatCategory",
-          "Impersonation": "ImpersonationRisk",
-          "SmishAlertId": "SmishingAlertId",
-          "SmishCategory": "SmishingAlertCategory",
-          "ImpersonatedUser": "SmishingImpersonatedEmployee"
+        "name": "Lookout - Critical Smishing and Phishing Alerts (v2)",
+        "status": "Available",
+        "query": "LookoutEvents\n| where ingestion_time() > ago(5m) and ingestion_time() <= now()\n| where EventType == \"SMISHING_ALERT\"\n| where ChangeType == \"CREATED\"\n| summarize arg_max(TimeGenerated, *) by SmishingAlertId\n| extend\n    AlertSeverity = case(\n        SmishingAlertSeverity == \"HIGH\", \"High\",\n        SmishingAlertSeverity == \"MEDIUM\", \"Medium\",\n        \"Low\"\n    ),\n    ThreatCategory = case(\n        SmishingAlertType == \"FRAUD_DETECTION\", \"Fraud\",\n        SmishingAlertType == \"URL_DETECTION\", \"Phishing URL\",\n        SmishingAlertType == \"SUSPICIOUS_DETECTION\", \"Suspicious Message\",\n        \"Smishing\"\n    ),\n    ImpersonationRisk = iff(isnotempty(SmishingImpersonatedEmployee), \"Employee Impersonation\", \"None Reported\")\n| project\n    TimeGenerated,\n    EventId,\n    SmishingAlertId,\n    SmishingAlertType,\n    SmishingAlertCategory,\n    SmishingAlertSeverity,\n    AlertSeverity,\n    ThreatCategory,\n    ImpersonationRisk,\n    SmishingImpersonatedEmployee,\n    SmishingSenderId,\n    SmishingAlertURL,\n    SmishingAlertDescription,\n    DeviceGuid,\n    DeviceEmailAddress,\n    MDMType,\n    MDMExternalId\n",
+        "queryFrequency": "5m",
+        "triggerThreshold": 0,
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Lookout smishing alert: {{ThreatCategory}}",
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDescriptionFormat": "{{SmishingAlertType}} ({{SmishingAlertCategory}}) for {{DeviceEmailAddress}}"
         },
         "incidentConfiguration": {
           "createIncident": true,
           "groupingConfiguration": {
-            "enabled": true,
+            "matchingMethod": "Selected",
+            "reopenClosedIncident": false,
             "groupByCustomDetails": [
               "ThreatCategory"
             ],
-            "matchingMethod": "Selected",
             "groupByEntities": [
               "Account",
               "Host"
             ],
             "lookbackDuration": "P1D",
-            "reopenClosedIncident": false
+            "enabled": true
           }
         },
-        "status": "Available",
-        "triggerOperator": "gt",
-        "query": "LookoutEvents\n| where ingestion_time() > ago(5m) and ingestion_time() <= now()\n| where EventType == \"SMISHING_ALERT\"\n| where ChangeType == \"CREATED\"\n| summarize arg_max(TimeGenerated, *) by SmishingAlertId\n| extend\n    AlertSeverity = case(\n        SmishingAlertSeverity == \"HIGH\", \"High\",\n        SmishingAlertSeverity == \"MEDIUM\", \"Medium\",\n        \"Low\"\n    ),\n    ThreatCategory = case(\n        SmishingAlertType == \"FRAUD_DETECTION\", \"Fraud\",\n        SmishingAlertType == \"URL_DETECTION\", \"Phishing URL\",\n        SmishingAlertType == \"SUSPICIOUS_DETECTION\", \"Suspicious Message\",\n        \"Smishing\"\n    ),\n    ImpersonationRisk = iff(isnotempty(SmishingImpersonatedEmployee), \"Employee Impersonation\", \"None Reported\")\n| project\n    TimeGenerated,\n    EventId,\n    SmishingAlertId,\n    SmishingAlertType,\n    SmishingAlertCategory,\n    SmishingAlertSeverity,\n    AlertSeverity,\n    ThreatCategory,\n    ImpersonationRisk,\n    SmishingImpersonatedEmployee,\n    SmishingSenderId,\n    SmishingAlertURL,\n    SmishingAlertDescription,\n    DeviceGuid,\n    DeviceEmailAddress,\n    MDMType,\n    MDMExternalId\n",
-        "queryFrequency": "5m",
-        "suppressionEnabled": false,
-        "name": "Lookout - Critical Smishing and Phishing Alerts (v2)",
-        "suppressionDuration": "PT1H",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "SmishCategory": "SmishingAlertCategory",
+          "ThreatCategory": "ThreatCategory",
+          "SenderId": "SmishingSenderId",
+          "ImpersonatedUser": "SmishingImpersonatedEmployee",
+          "Impersonation": "ImpersonationRisk",
+          "SmishAlertId": "SmishingAlertId",
+          "SmishAlertType": "SmishingAlertType"
+        },
         "entityMappings": [
           {
+            "entityType": "Account",
             "fieldMappings": [
               {
                 "identifier": "FullName",
                 "columnName": "DeviceEmailAddress"
               }
-            ],
-            "entityType": "Account"
+            ]
           },
           {
+            "entityType": "Host",
             "fieldMappings": [
               {
                 "identifier": "HostName",
                 "columnName": "DeviceGuid"
               }
-            ],
-            "entityType": "Host"
+            ]
           },
           {
+            "entityType": "URL",
             "fieldMappings": [
               {
                 "identifier": "Url",
                 "columnName": "SmishingAlertURL"
               }
-            ],
-            "entityType": "URL"
+            ]
           }
         ],
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        }
+        "suppressionEnabled": false,
+        "triggerOperator": "gt",
+        "queryPeriod": "15m",
+        "description": "'Detects new smishing (SMS phishing) alerts from Lookout Mobile Risk API v2, including fraud detections, embedded phishing URLs and suspicious-intent messages. Fraud and URL detections are raised as High severity, suspicious detections as Medium. The impersonated employee, sender and phishing URL are included when Lookout reports them.'\n",
+        "severity": "High"
       }
     }
   ]

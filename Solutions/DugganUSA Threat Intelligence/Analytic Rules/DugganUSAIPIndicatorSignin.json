@@ -1,0 +1,82 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/6e914b6e-74f2-4589-ab52-44c06b13eb51')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/6e914b6e-74f2-4589-ab52-44c06b13eb51')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "suppressionDuration": "1h",
+        "tactics": [
+          "InitialAccess",
+          "CredentialAccess"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "IP",
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "IndicatorIp"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "Account"
+              }
+            ]
+          }
+        ],
+        "name": "DugganUSA - working credential used from a DugganUSA IP indicator",
+        "status": "Available",
+        "query": "let dugganusa_identity = \"identity--f4a8c3d2-1b9e-4f7a-8c2d-9e3f5b6a7c8d\";\nlet ioc_lookback = 14d;\nlet signin_lookback = 1h;\nlet confidence_floor = 80;\n// IPv6 has many spellings (2001:db8::1 = 2001:0db8:0:0:0:0:0:1): join on parse_ipv6, which gives one canonical form.\nlet ipkey = (ip:string) { iff(ip has \":\", tostring(parse_ipv6(ip)), tolower(ip)) };\nlet DugganUSA_IPs =\n    ThreatIntelIndicators\n    | where TimeGenerated >= ago(ioc_lookback)\n    | where SourceSystem has \"DugganUSA\" or tostring(Data.created_by_ref) == dugganusa_identity\n    | where ObservableKey in (\"ipv4-addr:value\", \"ipv6-addr:value\")\n    | where isnotempty(ObservableValue)\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted == false\n    | where isempty(ValidUntil) or ValidUntil > now()\n    | where Confidence >= confidence_floor\n    | extend IndicatorIp = tostring(ObservableValue), IpKey = ipkey(tostring(ObservableValue))\n    | project IndicatorIp, IpKey, Confidence, IndicatorName = tostring(Data.name), IndicatorStixId = tostring(Data.id), ValidUntil;\nlet Signins =\n    union isfuzzy=true\n      (SigninLogs | where TimeGenerated >= ago(signin_lookback) | extend SigninKind = \"interactive\"),\n      (AADNonInteractiveUserSignInLogs | where TimeGenerated >= ago(signin_lookback) | extend SigninKind = \"non-interactive\")\n    | extend IpKey = ipkey(IPAddress)\n    // Fail closed: everything except result codes known to mean the credential was REJECTED alerts here.\n    // 50126 bad username or password, 50053 locked out, 50034 no such user, 50056 no password, 50057 disabled,\n    // 50064 credential validation failed, 50128/50059 no such tenant. These go to the daily digest.\n    | where tostring(ResultType) !in (\"50126\", \"50053\", \"50034\", \"50056\", \"50057\", \"50064\", \"50128\", \"50059\")\n    | extend Outcome = case(\n        tostring(ResultType) == \"0\", \"signed in\",\n        tostring(ResultType) in (\"50074\", \"50076\", \"50079\", \"50072\", \"50158\", \"50140\", \"50125\", \"50097\", \"50129\", \"50055\", \"53003\", \"53000\", \"53001\", \"53002\", \"50199\"),\n          \"password accepted, stopped by MFA, policy or an interruption\",\n        \"unrecognized result code: review\")\n    | project SigninTime = TimeGenerated, IpKey, UserPrincipalName, AppDisplayName, ResultType, Outcome, SigninKind;\nDugganUSA_IPs\n| join kind=inner Signins on IpKey\n| where isempty(ValidUntil) or SigninTime < ValidUntil\n| summarize\n    FirstAttempt = min(SigninTime),\n    LastAttempt  = max(SigninTime),\n    Attempts     = count(),\n    Successes    = countif(Outcome == \"signed in\"),\n    MfaStops     = countif(Outcome startswith \"password accepted\"),\n    Unrecognized = countif(Outcome startswith \"unrecognized\"),\n    ResultTypes  = make_set(tostring(ResultType), 10),\n    Accounts     = make_set(UserPrincipalName, 50),\n    Apps         = make_set(AppDisplayName, 20),\n    Kinds        = make_set(SigninKind, 2)\n    by IndicatorIp, Confidence, IndicatorName, IndicatorStixId\n| extend Account = tostring(Accounts[0])\n| extend timestamp = LastAttempt\n| order by Successes desc, MfaStops desc, Unrecognized desc\n",
+        "queryFrequency": "1h",
+        "triggerThreshold": 0,
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{IndicatorIp}} presented a working credential {{Attempts}} time(s): see Successes and MfaStops in the alert details. It is an IP indicator in the DugganUSA feed at confidence {{Confidence}}. If unexpected, revoke the account's sessions and reset its password; an MFA stop still means the password is known.\n",
+          "alertDisplayNameFormat": "DugganUSA: working credential used from {{IndicatorIp}}"
+        },
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "reopenClosedIncident": false,
+            "groupByEntities": [
+              "IP"
+            ],
+            "enabled": true,
+            "matchingMethod": "Selected",
+            "lookbackDuration": "P1D"
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "Unrecognized": "Unrecognized",
+          "Confidence": "Confidence",
+          "Attempts": "Attempts",
+          "MfaStops": "MfaStops",
+          "Successes": "Successes",
+          "IndicatorStixId": "IndicatorStixId"
+        },
+        "suppressionEnabled": false,
+        "triggerOperator": "gt",
+        "queryPeriod": "14d",
+        "description": "Identifies Microsoft Entra ID sign-ins (interactive and non-interactive) from active DugganUSA IPv4 and IPv6 indicators where the credential was not rejected: someone used a working credential for your tenant from an address in the DugganUSA feed. Alerts on every outcome except the result codes known to mean the credential was rejected (bad password, locked out, unknown or disabled user, unknown tenant): a success, a password accepted and then stopped by MFA, Conditional Access or an interruption, and any result code it does not recognize (fail closed). Rejected credentials do not alert here; failed attempts are rolled into one daily Informational alert by the companion rule, so a password-spray from a listed address does not page anyone. Indicators are selected by a TAXII friendly name containing \"DugganUSA\" or by the DugganUSA STIX identity (created_by_ref). Expired, inactive and deleted indicators are excluded. The confidence floor defaults to 80 and is a dial for you to set, not a verdict. Requires Entra ID sign-in logs in the workspace (Microsoft Entra ID P1 or P2 for the diagnostic export).\n",
+        "severity": "High"
+      }
+    }
+  ]
+}

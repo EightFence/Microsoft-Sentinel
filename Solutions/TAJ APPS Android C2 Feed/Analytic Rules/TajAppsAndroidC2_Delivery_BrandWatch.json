@@ -14,60 +14,60 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "severity": "Medium",
-        "queryPeriod": "14d",
-        "triggerThreshold": 0,
-        "alertDetailsOverride": {
-          "alertSeverityColumnName": "AlertSeverity",
-          "alertDisplayNameFormat": "TajApps Android delivery site targets {{WatchMatch}}: {{Defanged}}",
-          "alertDescriptionFormat": "The TAJ APPS Android C2 Feed published {{Defanged}}, an Android malware delivery site that matches {{WatchMatch}} from your TajAppsBrandWatch watchlist. Warn customers and staff, ask for a takedown and block the site.\n"
-        },
         "tactics": [
           "ResourceDevelopment",
           "InitialAccess"
         ],
-        "description": "'Raises an alert when the TAJ APPS Android C2 Feed publishes a delivery site that targets a brand or domain in your TajAppsBrandWatch watchlist (columns Kind and Value). Without the watchlist the rule returns nothing.'\n",
-        "customDetails": {
-          "DeliverySite": "Defanged",
-          "IndicatorSource": "Source",
-          "WatchlistMatch": "WatchMatch",
-          "SampleSHA256": "SampleSHA256",
-          "PublishedAt": "PublishedAt",
-          "MatchedOn": "MatchedOnList",
-          "MalwareFamily": "Family",
-          "TargetCountries": "CountryList",
-          "TargetBrands": "BrandList",
-          "FeedConfidence": "Confidence",
-          "FeedStixId": "StixId"
-        },
+        "name": "TAJ APPS Android C2 Feed - New Android malware delivery site impersonating your brand (watchlist)",
         "status": "Available",
-        "triggerOperator": "gt",
         "query": "let dt_lookBack = 1h;\n// Each delivery site is checked once, in the run after it reached the workspace (the feed delivers within 30 minutes).\nlet dt_delay = 30m;\nlet Watch = _GetWatchlist(\"TajAppsBrandWatch\")\n    | extend Kind = tolower(trim(@\"\\s+\", tostring(column_ifexists(\"Kind\", \"\")))), WatchValue = tolower(trim(@\"\\s+\", tostring(column_ifexists(\"Value\", \"\"))))\n    | extend WatchValue = iff(isempty(WatchValue), tolower(trim(@\"\\s+\", tostring(column_ifexists(\"SearchKey\", \"\")))), WatchValue)\n    | where isnotempty(WatchValue)\n    | extend Kind = case(Kind in (\"brand\", \"domain\", \"country\"), Kind, WatchValue contains \".\", \"domain\", \"brand\")\n    | project Kind, WatchValue;\nlet WatchBrands = toscalar(Watch | where Kind == \"brand\" | summarize make_set(WatchValue, 1000));\nlet WatchDomains = Watch | where Kind == \"domain\" | project WatchValue, Label = tostring(split(WatchValue, \".\")[0]), k = 1;\nlet SharedHosts = dynamic([\"github.com\", \"github.io\", \"githubusercontent.com\", \"gitlab.com\", \"gitlab.io\", \"bitbucket.org\", \"google.com\", \"googleapis.com\", \"googleusercontent.com\", \"drive.google.com\", \"docs.google.com\", \"sites.google.com\", \"firebaseapp.com\", \"firebasestorage.app\", \"web.app\", \"appspot.com\", \"dropbox.com\", \"dropboxusercontent.com\", \"mediafire.com\", \"mega.nz\", \"t.me\", \"telegram.me\", \"telegram.org\", \"telegra.ph\", \"discord.com\", \"discordapp.com\", \"discordapp.net\", \"pages.dev\", \"workers.dev\", \"r2.dev\", \"netlify.app\", \"vercel.app\", \"herokuapp.com\", \"glitch.me\", \"onrender.com\", \"replit.app\", \"1drv.ms\", \"onedrive.live.com\", \"live.com\", \"sharepoint.com\", \"amazonaws.com\", \"cloudfront.net\", \"azurewebsites.net\", \"windows.net\", \"blogspot.com\", \"wixsite.com\", \"weebly.com\", \"000webhostapp.com\", \"apkpure.com\", \"uptodown.com\", \"bit.ly\", \"tinyurl.com\", \"cutt.ly\", \"is.gd\", \"t.co\", \"goo.gl\", \"rb.gy\", \"shorturl.at\"]);\nlet TajDelivery = union isfuzzy=true\n    (ThreatIntelIndicators\n    | where TimeGenerated > ago(14d) and SourceSystem == \"TAJ APPS Android C2 Feed\"\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted != true and tobool(Data.revoked) != true and (isnull(ValidUntil) or ValidUntil > now())\n    | extend Labels = Data.labels\n    | where tostring(Labels) !has \"historical\"\n    | extend C2Ip = extract(@\"(?:ipv4-addr:value|dst_ref\\.value)\\s*=\\s*'([0-9.]+)'\", 1, Pattern),\n        C2Port = toint(extract(@\"dst_port\\s*=\\s*([0-9]+)\", 1, Pattern)),\n        C2Domain = tolower(extract(@\"domain-name:value\\s*=\\s*'([^']+)'\", 1, Pattern)),\n        C2Url = extract(@\"url:value\\s*=\\s*'([^']+)'\", 1, Pattern),\n        FileSHA256 = tolower(extract(@\"file:hashes\\.'?SHA-?256'?\\s*=\\s*'([0-9a-fA-F]{64})'\", 1, Pattern)),\n        LabelText = tostring(Labels)\n    | extend ContextLabels = extract_all(@'\"((?:country|brand):[^\"]+)\"', LabelText),\n        TargetCountries = extract_all(@'\"country:([A-Za-z][A-Za-z])\"', LabelText),\n        Brands = extract_all(@'\"brand:([^\"]+)\"', LabelText)\n    | extend ContextLabels = iff(isnull(ContextLabels), dynamic([]), ContextLabels),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries),\n        Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend IndicatorClass = case(set_has_element(Labels, \"delivery\"), \"delivery\", set_has_element(Labels, \"payload\") or isnotempty(FileSHA256), \"payload\", \"c2\"),\n        C2Value = coalesce(C2Url, C2Domain, iff(isnotempty(C2Ip) and isnotnull(C2Port), strcat(C2Ip, \":\", C2Port), C2Ip), FileSHA256),\n        Family = tostring(set_difference(Labels, dynamic([\"android\", \"c2\", \"delivery\", \"payload\", \"live\", \"historical\", \"publicly-known\", \"first-found\",  \"revived\", \"unconfirmed\", \"no-longer-live\", \"unattributed\"]), ContextLabels)[0]),\n        SampleSHA256 = iff(isnotempty(FileSHA256), FileSHA256, tolower(extract(@\"([0-9a-fA-F]{64})\", 1, tostring(Data.external_references)))),\n        StixId = tostring(Data.id), FirstFound = set_has_element(Labels, \"first-found\")\n    | where isnotempty(C2Value)\n    | extend Family = iff(isempty(Family), \"unattributed\", Family),\n        Defanged = replace_string(replace_string(C2Value, \".\", \"[.]\"), \"http\", \"hxxp\"),\n        Confidence = toint(Confidence), FirstSeen = Created, PublishedAt = Created, Source = \"Threat intelligence\"\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source),\n    (TajAppsAndroidC2_CL\n    | where TimeGenerated > ago(3d)\n    | summarize arg_max(TimeGenerated, *) by IndicatorId\n    | where TimeGenerated > ago(50h) and TimeGenerated >= coalesce(toscalar(TajAppsAndroidC2_CL | where TimeGenerated > ago(50h) and column_ifexists(\"PollType\", \"\") == \"full\" | summarize max(TimeGenerated) - 2h), ago(50h))\n    | where Collection == \"live\" and State == \"live\" and Revoked != true and ValidUntil > now()\n    | extend IndicatorClass = tolower(tostring(column_ifexists(\"IndicatorClass\", \"\"))),\n        TargetCountries = column_ifexists(\"TargetCountries\", dynamic([])), Brands = column_ifexists(\"Brands\", dynamic([]))\n    | extend IndicatorClass = iff(isempty(IndicatorClass), \"c2\", IndicatorClass),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries), Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend C2Ip = iff(HostType == \"ipv4\", Host, \"\"), C2Port = Port, C2Domain = iff(ValueType == \"domain\", Host, \"\"), C2Url = iff(ValueType == \"url\", Value, \"\"),\n        FileSHA256 = iff(ValueType == \"sha256\", tolower(Value), \"\")\n    | extend C2Value = Value, Family = iff(isempty(Family), \"unattributed\", Family), Source = \"Feed table\", FirstFound = IndicatorClass == \"c2\" and PubliclyKnown == false\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source)\n    | where IndicatorClass == \"delivery\"\n    | extend MergeKey = iff(isnotempty(StixId), StixId, C2Value)\n    | summarize arg_max(Confidence, *) by MergeKey\n    | extend DeliveryHost = iff(isnotempty(C2Domain), C2Domain, tolower(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, C2Url))),\n        DeliveryUrlBare = tolower(replace_regex(C2Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\"))\n    | where isnotempty(DeliveryHost)\n    | where isnotempty(C2Url) or not(DeliveryHost in (SharedHosts) or extract(@\"([^.]+[.][^.]+)$\", 1, DeliveryHost) in (SharedHosts) or extract(@\"([^.]+[.][^.]+[.][^.]+)$\", 1, DeliveryHost) in (SharedHosts));\nlet NewSites = TajDelivery\n    | where PublishedAt > ago(dt_lookBack + dt_delay) and PublishedAt <= ago(dt_delay);\nlet DomainHits = NewSites\n    | extend k = 1\n    | join kind=inner WatchDomains on k\n    | where DeliveryHost == WatchValue or DeliveryHost endswith strcat(\".\", WatchValue) or (strlen(Label) >= 5 and DeliveryHost contains Label)\n    | extend MatchedOn = iff(DeliveryHost == WatchValue or DeliveryHost endswith strcat(\".\", WatchValue), \"On your domain\", \"Your brand name in the host name\"), Matched = WatchValue;\nlet BrandHits = NewSites\n    | extend Hits = set_intersect(Brands, WatchBrands)\n    | where array_length(Hits) > 0\n    | extend MatchedOn = \"Brand named by the feed\", Matched = strcat_array(Hits, \", \");\nunion DomainHits, BrandHits\n| summarize MatchedOn = make_set(MatchedOn, 3), Matched = make_set(Matched, 5), Brands = take_any(Brands), TargetCountries = take_any(TargetCountries)\n    by StixId, DeliveryHost, C2Url, Defanged, Family, Confidence, SampleSHA256, Source, FirstSeen, PublishedAt\n| extend AlertSeverity = iff(set_has_element(MatchedOn, \"On your domain\"), \"High\", case(Confidence >= 80, \"High\", Confidence >= 50, \"Medium\", \"Low\")), MatchedOnList = strcat_array(MatchedOn, \", \"), WatchMatch = strcat_array(Matched, \", \"),\n    BrandList = strcat_array(iff(isnull(Brands), dynamic([]), Brands), \", \"), CountryList = strcat_array(iff(isnull(TargetCountries), dynamic([]), TargetCountries), \", \")\n| project PublishedAt, FirstSeen, DeliveryHost, C2Url, Defanged, MatchedOnList, WatchMatch, Family, Confidence, BrandList, CountryList, SampleSHA256, StixId, Source, AlertSeverity\n",
         "queryFrequency": "1h",
-        "name": "TAJ APPS Android C2 Feed - New Android malware delivery site impersonating your brand (watchlist)",
+        "triggerThreshold": 0,
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "TajApps Android delivery site targets {{WatchMatch}}: {{Defanged}}",
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDescriptionFormat": "The TAJ APPS Android C2 Feed published {{Defanged}}, an Android malware delivery site that matches {{WatchMatch}} from your TajAppsBrandWatch watchlist. Warn customers and staff, ask for a takedown and block the site.\n"
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "customDetails": {
+          "TargetCountries": "CountryList",
+          "WatchlistMatch": "WatchMatch",
+          "MalwareFamily": "Family",
+          "DeliverySite": "Defanged",
+          "FeedStixId": "StixId",
+          "MatchedOn": "MatchedOnList",
+          "FeedConfidence": "Confidence",
+          "IndicatorSource": "Source",
+          "TargetBrands": "BrandList",
+          "SampleSHA256": "SampleSHA256",
+          "PublishedAt": "PublishedAt"
+        },
         "entityMappings": [
           {
+            "entityType": "DNS",
             "fieldMappings": [
               {
                 "identifier": "DomainName",
                 "columnName": "DeliveryHost"
               }
-            ],
-            "entityType": "DNS"
+            ]
           },
           {
+            "entityType": "URL",
             "fieldMappings": [
               {
                 "identifier": "Url",
                 "columnName": "C2Url"
               }
-            ],
-            "entityType": "URL"
+            ]
           }
         ],
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        }
+        "triggerOperator": "gt",
+        "queryPeriod": "14d",
+        "description": "'Raises an alert when the TAJ APPS Android C2 Feed publishes a delivery site that targets a brand or domain in your TajAppsBrandWatch watchlist (columns Kind and Value). Without the watchlist the rule returns nothing.'\n",
+        "severity": "Medium"
       }
     }
   ]
