@@ -14,38 +14,14 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "query": "let dt_lookBack = 1h;\nlet SharedHosts = dynamic([\"github.com\", \"github.io\", \"githubusercontent.com\", \"gitlab.com\", \"gitlab.io\", \"bitbucket.org\", \"google.com\", \"googleapis.com\", \"googleusercontent.com\", \"drive.google.com\", \"docs.google.com\", \"sites.google.com\", \"firebaseapp.com\", \"firebasestorage.app\", \"web.app\", \"appspot.com\", \"dropbox.com\", \"dropboxusercontent.com\", \"mediafire.com\", \"mega.nz\", \"t.me\", \"telegram.me\", \"telegram.org\", \"telegra.ph\", \"discord.com\", \"discordapp.com\", \"discordapp.net\", \"pages.dev\", \"workers.dev\", \"r2.dev\", \"netlify.app\", \"vercel.app\", \"herokuapp.com\", \"glitch.me\", \"onrender.com\", \"replit.app\", \"1drv.ms\", \"onedrive.live.com\", \"live.com\", \"sharepoint.com\", \"amazonaws.com\", \"cloudfront.net\", \"azurewebsites.net\", \"windows.net\", \"blogspot.com\", \"wixsite.com\", \"weebly.com\", \"000webhostapp.com\", \"apkpure.com\", \"uptodown.com\", \"bit.ly\", \"tinyurl.com\", \"cutt.ly\", \"is.gd\", \"t.co\", \"goo.gl\", \"rb.gy\", \"shorturl.at\"]);\nlet TajDelivery = union isfuzzy=true\n    (ThreatIntelIndicators\n    | where TimeGenerated > ago(14d) and SourceSystem == \"TAJ APPS Android C2 Feed\"\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted != true and tobool(Data.revoked) != true and (isnull(ValidUntil) or ValidUntil > now())\n    | extend Labels = Data.labels\n    | where tostring(Labels) !has \"historical\"\n    | extend C2Ip = extract(@\"(?:ipv4-addr:value|dst_ref\\.value)\\s*=\\s*'([0-9.]+)'\", 1, Pattern),\n        C2Port = toint(extract(@\"dst_port\\s*=\\s*([0-9]+)\", 1, Pattern)),\n        C2Domain = tolower(extract(@\"domain-name:value\\s*=\\s*'([^']+)'\", 1, Pattern)),\n        C2Url = extract(@\"url:value\\s*=\\s*'([^']+)'\", 1, Pattern),\n        FileSHA256 = tolower(extract(@\"file:hashes\\.'?SHA-?256'?\\s*=\\s*'([0-9a-fA-F]{64})'\", 1, Pattern)),\n        LabelText = tostring(Labels)\n    | extend ContextLabels = extract_all(@'\"((?:country|brand):[^\"]+)\"', LabelText),\n        TargetCountries = extract_all(@'\"country:([A-Za-z][A-Za-z])\"', LabelText),\n        Brands = extract_all(@'\"brand:([^\"]+)\"', LabelText)\n    | extend ContextLabels = iff(isnull(ContextLabels), dynamic([]), ContextLabels),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries),\n        Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend IndicatorClass = case(set_has_element(Labels, \"delivery\"), \"delivery\", set_has_element(Labels, \"payload\") or isnotempty(FileSHA256), \"payload\", \"c2\"),\n        C2Value = coalesce(C2Url, C2Domain, iff(isnotempty(C2Ip) and isnotnull(C2Port), strcat(C2Ip, \":\", C2Port), C2Ip), FileSHA256),\n        Family = tostring(set_difference(Labels, dynamic([\"android\", \"c2\", \"delivery\", \"payload\", \"live\", \"historical\", \"publicly-known\", \"first-found\",  \"revived\", \"unconfirmed\", \"no-longer-live\", \"unattributed\"]), ContextLabels)[0]),\n        SampleSHA256 = iff(isnotempty(FileSHA256), FileSHA256, tolower(extract(@\"([0-9a-fA-F]{64})\", 1, tostring(Data.external_references)))),\n        StixId = tostring(Data.id), FirstFound = set_has_element(Labels, \"first-found\")\n    | where isnotempty(C2Value)\n    | extend Family = iff(isempty(Family), \"unattributed\", Family),\n        Defanged = replace_string(replace_string(C2Value, \".\", \"[.]\"), \"http\", \"hxxp\"),\n        Confidence = toint(Confidence), FirstSeen = Created, PublishedAt = Created, Source = \"Threat intelligence\"\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source),\n    (TajAppsAndroidC2_CL\n    | where TimeGenerated > ago(3d)\n    | summarize arg_max(TimeGenerated, *) by IndicatorId\n    | where TimeGenerated > ago(50h) and TimeGenerated >= coalesce(toscalar(TajAppsAndroidC2_CL | where TimeGenerated > ago(50h) and column_ifexists(\"PollType\", \"\") == \"full\" | summarize max(TimeGenerated) - 2h), ago(50h))\n    | where Collection == \"live\" and State == \"live\" and Revoked != true and ValidUntil > now()\n    | extend IndicatorClass = tolower(tostring(column_ifexists(\"IndicatorClass\", \"\"))),\n        TargetCountries = column_ifexists(\"TargetCountries\", dynamic([])), Brands = column_ifexists(\"Brands\", dynamic([]))\n    | extend IndicatorClass = iff(isempty(IndicatorClass), \"c2\", IndicatorClass),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries), Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend C2Ip = iff(HostType == \"ipv4\", Host, \"\"), C2Port = Port, C2Domain = iff(ValueType == \"domain\", Host, \"\"), C2Url = iff(ValueType == \"url\", Value, \"\"),\n        FileSHA256 = iff(ValueType == \"sha256\", tolower(Value), \"\")\n    | extend C2Value = Value, Family = iff(isempty(Family), \"unattributed\", Family), Source = \"Feed table\", FirstFound = IndicatorClass == \"c2\" and PubliclyKnown == false\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source)\n    | where IndicatorClass == \"delivery\"\n    | extend MergeKey = iff(isnotempty(StixId), StixId, C2Value)\n    | summarize arg_max(Confidence, *) by MergeKey\n    | extend DeliveryHost = iff(isnotempty(C2Domain), C2Domain, tolower(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, C2Url))),\n        DeliveryUrlBare = tolower(replace_regex(C2Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\"))\n    | where isnotempty(DeliveryHost)\n    | where isnotempty(C2Url) or not(DeliveryHost in (SharedHosts) or extract(@\"([^.]+[.][^.]+)$\", 1, DeliveryHost) in (SharedHosts) or extract(@\"([^.]+[.][^.]+[.][^.]+)$\", 1, DeliveryHost) in (SharedHosts));\nlet HostList = toscalar(TajDelivery | summarize make_set(DeliveryHost, 10000));\nEmailUrlInfo\n| where TimeGenerated > ago(dt_lookBack)\n| extend UrlHost = tolower(iff(isnotempty(UrlDomain), UrlDomain, extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, Url)))\n| where UrlHost in (HostList)\n| join kind=inner TajDelivery on $left.UrlHost == $right.DeliveryHost\n| where isempty(C2Url) or tolower(replace_regex(Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\")) startswith DeliveryUrlBare\n| join kind=inner (EmailEvents\n    | where TimeGenerated > ago(dt_lookBack + 1h)\n    | project NetworkMessageId, RecipientEmailAddress, SenderFromAddress, Subject, DeliveryAction, DeliveryLocation, EmailDirection) on NetworkMessageId\n| summarize EventTime = min(TimeGenerated), SampleUrl = take_any(Url), Brands = take_any(Brands), TargetCountries = take_any(TargetCountries)\n    by NetworkMessageId, RecipientEmailAddress, SenderFromAddress, Subject, DeliveryAction, DeliveryLocation, EmailDirection, DeliveryHost, C2Url, Defanged, Family, Confidence, SampleSHA256, StixId, Source, FirstSeen\n// A blocked or replaced message never reached the mailbox: still worth knowing, at low severity.\n| extend AlertSeverity = iff(DeliveryAction in (\"Blocked\", \"Replaced\"), \"Low\", case(Confidence >= 80, \"High\", Confidence >= 50, \"Medium\", \"Low\")), DeliveryUrl = iff(isnotempty(C2Url), C2Url, SampleUrl),\n    BrandList = strcat_array(iff(isnull(Brands), dynamic([]), Brands), \", \"), CountryList = strcat_array(iff(isnull(TargetCountries), dynamic([]), TargetCountries), \", \"),\n    RecipientName = tostring(split(RecipientEmailAddress, \"@\")[0]), RecipientUPNSuffix = tostring(split(RecipientEmailAddress, \"@\")[1]),\n    SenderDefanged = replace_string(replace_string(SenderFromAddress, \".\", \"[.]\"), \"http\", \"hxxp\")\n| project EventTime, NetworkMessageId, RecipientEmailAddress, RecipientName, RecipientUPNSuffix, SenderFromAddress, SenderDefanged, Subject, DeliveryAction, DeliveryLocation, EmailDirection, DeliveryHost, DeliveryUrl, Defanged, Family, Confidence, BrandList, CountryList, SampleSHA256, StixId, Source, FirstSeen, AlertSeverity\n",
-        "name": "TAJ APPS Android C2 Feed - Email with a link to an Android malware delivery site",
-        "status": "Available",
-        "severity": "Medium",
-        "description": "'Detects email messages (Microsoft Defender for Office 365) that carry a link to a live Android malware delivery site of the TAJ APPS Android C2 Feed. Blocked or replaced messages are reported at low severity.'\n",
-        "queryPeriod": "14d",
-        "tactics": [
-          "InitialAccess"
-        ],
-        "triggerOperator": "gt",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
         "queryFrequency": "1h",
+        "status": "Available",
         "triggerThreshold": 0,
-        "customDetails": {
-          "TargetBrands": "BrandList",
-          "DeliverySite": "Defanged",
-          "Sender": "SenderDefanged",
-          "TargetCountries": "CountryList",
-          "FeedConfidence": "Confidence",
-          "DeliveryLocation": "DeliveryLocation",
-          "FeedStixId": "StixId",
-          "SampleSHA256": "SampleSHA256",
-          "DeliveryAction": "DeliveryAction",
-          "MalwareFamily": "Family",
-          "Subject": "Subject",
-          "IndicatorSource": "Source"
-        },
+        "description": "'Detects email messages (Microsoft Defender for Office 365) that carry a link to a live Android malware delivery site of the TAJ APPS Android C2 Feed. Blocked or replaced messages are reported at low severity.'\n",
+        "query": "let dt_lookBack = 1h;\nlet SharedHosts = dynamic([\"github.com\", \"github.io\", \"githubusercontent.com\", \"gitlab.com\", \"gitlab.io\", \"bitbucket.org\", \"google.com\", \"googleapis.com\", \"googleusercontent.com\", \"drive.google.com\", \"docs.google.com\", \"sites.google.com\", \"firebaseapp.com\", \"firebasestorage.app\", \"web.app\", \"appspot.com\", \"dropbox.com\", \"dropboxusercontent.com\", \"mediafire.com\", \"mega.nz\", \"t.me\", \"telegram.me\", \"telegram.org\", \"telegra.ph\", \"discord.com\", \"discordapp.com\", \"discordapp.net\", \"pages.dev\", \"workers.dev\", \"r2.dev\", \"netlify.app\", \"vercel.app\", \"herokuapp.com\", \"glitch.me\", \"onrender.com\", \"replit.app\", \"1drv.ms\", \"onedrive.live.com\", \"live.com\", \"sharepoint.com\", \"amazonaws.com\", \"cloudfront.net\", \"azurewebsites.net\", \"windows.net\", \"blogspot.com\", \"wixsite.com\", \"weebly.com\", \"000webhostapp.com\", \"apkpure.com\", \"uptodown.com\", \"bit.ly\", \"tinyurl.com\", \"cutt.ly\", \"is.gd\", \"t.co\", \"goo.gl\", \"rb.gy\", \"shorturl.at\"]);\nlet TajDelivery = union isfuzzy=true\n    (ThreatIntelIndicators\n    | where TimeGenerated > ago(14d) and SourceSystem == \"TAJ APPS Android C2 Feed\"\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted != true and tobool(Data.revoked) != true and (isnull(ValidUntil) or ValidUntil > now())\n    | extend Labels = Data.labels\n    | where tostring(Labels) !has \"historical\"\n    | extend C2Ip = extract(@\"(?:ipv4-addr:value|dst_ref\\.value)\\s*=\\s*'([0-9.]+)'\", 1, Pattern),\n        C2Port = toint(extract(@\"dst_port\\s*=\\s*([0-9]+)\", 1, Pattern)),\n        C2Domain = tolower(extract(@\"domain-name:value\\s*=\\s*'([^']+)'\", 1, Pattern)),\n        C2Url = extract(@\"url:value\\s*=\\s*'([^']+)'\", 1, Pattern),\n        FileSHA256 = tolower(extract(@\"file:hashes\\.'?SHA-?256'?\\s*=\\s*'([0-9a-fA-F]{64})'\", 1, Pattern)),\n        LabelText = tostring(Labels)\n    | extend ContextLabels = extract_all(@'\"((?:country|brand):[^\"]+)\"', LabelText),\n        TargetCountries = extract_all(@'\"country:([A-Za-z][A-Za-z])\"', LabelText),\n        Brands = extract_all(@'\"brand:([^\"]+)\"', LabelText)\n    | extend ContextLabels = iff(isnull(ContextLabels), dynamic([]), ContextLabels),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries),\n        Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend IndicatorClass = case(set_has_element(Labels, \"delivery\"), \"delivery\", set_has_element(Labels, \"payload\") or isnotempty(FileSHA256), \"payload\", \"c2\"),\n        C2Value = coalesce(C2Url, C2Domain, iff(isnotempty(C2Ip) and isnotnull(C2Port), strcat(C2Ip, \":\", C2Port), C2Ip), FileSHA256),\n        Family = tostring(set_difference(Labels, dynamic([\"android\", \"c2\", \"delivery\", \"payload\", \"live\", \"historical\", \"publicly-known\", \"first-found\",  \"revived\", \"unconfirmed\", \"no-longer-live\", \"unattributed\"]), ContextLabels)[0]),\n        SampleSHA256 = iff(isnotempty(FileSHA256), FileSHA256, tolower(extract(@\"([0-9a-fA-F]{64})\", 1, tostring(Data.external_references)))),\n        StixId = tostring(Data.id), FirstFound = set_has_element(Labels, \"first-found\")\n    | where isnotempty(C2Value)\n    | extend Family = iff(isempty(Family), \"unattributed\", Family),\n        Defanged = replace_string(replace_string(C2Value, \".\", \"[.]\"), \"http\", \"hxxp\"),\n        Confidence = toint(Confidence), FirstSeen = Created, PublishedAt = Created, Source = \"Threat intelligence\"\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source),\n    (TajAppsAndroidC2_CL\n    | where TimeGenerated > ago(3d)\n    | summarize arg_max(TimeGenerated, *) by IndicatorId\n    | where TimeGenerated > ago(50h) and TimeGenerated >= coalesce(toscalar(TajAppsAndroidC2_CL | where TimeGenerated > ago(50h) and column_ifexists(\"PollType\", \"\") == \"full\" | summarize max(TimeGenerated) - 2h), ago(50h))\n    | where Collection == \"live\" and State == \"live\" and Revoked != true and ValidUntil > now()\n    | extend IndicatorClass = tolower(tostring(column_ifexists(\"IndicatorClass\", \"\"))),\n        TargetCountries = column_ifexists(\"TargetCountries\", dynamic([])), Brands = column_ifexists(\"Brands\", dynamic([]))\n    | extend IndicatorClass = iff(isempty(IndicatorClass), \"c2\", IndicatorClass),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries), Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend C2Ip = iff(HostType == \"ipv4\", Host, \"\"), C2Port = Port, C2Domain = iff(ValueType == \"domain\", Host, \"\"), C2Url = iff(ValueType == \"url\", Value, \"\"),\n        FileSHA256 = iff(ValueType == \"sha256\", tolower(Value), \"\")\n    | extend C2Value = Value, Family = iff(isempty(Family), \"unattributed\", Family), Source = \"Feed table\", FirstFound = IndicatorClass == \"c2\" and PubliclyKnown == false\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source)\n    | where IndicatorClass == \"delivery\"\n    | extend MergeKey = iff(isnotempty(StixId), StixId, C2Value)\n    | summarize arg_max(Confidence, *) by MergeKey\n    | extend DeliveryHost = iff(isnotempty(C2Domain), C2Domain, tolower(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, C2Url))),\n        DeliveryUrlBare = tolower(replace_regex(C2Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\"))\n    | where isnotempty(DeliveryHost)\n    | where isnotempty(C2Url) or not(DeliveryHost in (SharedHosts) or extract(@\"([^.]+[.][^.]+)$\", 1, DeliveryHost) in (SharedHosts) or extract(@\"([^.]+[.][^.]+[.][^.]+)$\", 1, DeliveryHost) in (SharedHosts));\nlet HostList = toscalar(TajDelivery | summarize make_set(DeliveryHost, 10000));\nEmailUrlInfo\n| where TimeGenerated > ago(dt_lookBack)\n| extend UrlHost = tolower(iff(isnotempty(UrlDomain), UrlDomain, extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, Url)))\n| where UrlHost in (HostList)\n| join kind=inner TajDelivery on $left.UrlHost == $right.DeliveryHost\n| where isempty(C2Url) or tolower(replace_regex(Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\")) startswith DeliveryUrlBare\n| join kind=inner (EmailEvents\n    | where TimeGenerated > ago(dt_lookBack + 1h)\n    | project NetworkMessageId, RecipientEmailAddress, SenderFromAddress, Subject, DeliveryAction, DeliveryLocation, EmailDirection) on NetworkMessageId\n| summarize EventTime = min(TimeGenerated), SampleUrl = take_any(Url), Brands = take_any(Brands), TargetCountries = take_any(TargetCountries)\n    by NetworkMessageId, RecipientEmailAddress, SenderFromAddress, Subject, DeliveryAction, DeliveryLocation, EmailDirection, DeliveryHost, C2Url, Defanged, Family, Confidence, SampleSHA256, StixId, Source, FirstSeen\n// A blocked or replaced message never reached the mailbox: still worth knowing, at low severity.\n| extend AlertSeverity = iff(DeliveryAction in (\"Blocked\", \"Replaced\"), \"Low\", case(Confidence >= 80, \"High\", Confidence >= 50, \"Medium\", \"Low\")), DeliveryUrl = iff(isnotempty(C2Url), C2Url, SampleUrl),\n    BrandList = strcat_array(iff(isnull(Brands), dynamic([]), Brands), \", \"), CountryList = strcat_array(iff(isnull(TargetCountries), dynamic([]), TargetCountries), \", \"),\n    RecipientName = tostring(split(RecipientEmailAddress, \"@\")[0]), RecipientUPNSuffix = tostring(split(RecipientEmailAddress, \"@\")[1]),\n    SenderDefanged = replace_string(replace_string(SenderFromAddress, \".\", \"[.]\"), \"http\", \"hxxp\")\n| project EventTime, NetworkMessageId, RecipientEmailAddress, RecipientName, RecipientUPNSuffix, SenderFromAddress, SenderDefanged, Subject, DeliveryAction, DeliveryLocation, EmailDirection, DeliveryHost, DeliveryUrl, Defanged, Family, Confidence, BrandList, CountryList, SampleSHA256, StixId, Source, FirstSeen, AlertSeverity\n",
+        "triggerOperator": "gt",
         "entityMappings": [
           {
-            "entityType": "Account",
             "fieldMappings": [
               {
                 "columnName": "RecipientName",
@@ -55,10 +31,10 @@
                 "columnName": "RecipientUPNSuffix",
                 "identifier": "UPNSuffix"
               }
-            ]
+            ],
+            "entityType": "Account"
           },
           {
-            "entityType": "MailMessage",
             "fieldMappings": [
               {
                 "columnName": "NetworkMessageId",
@@ -68,31 +44,55 @@
                 "columnName": "RecipientEmailAddress",
                 "identifier": "Recipient"
               }
-            ]
+            ],
+            "entityType": "MailMessage"
           },
           {
-            "entityType": "URL",
             "fieldMappings": [
               {
                 "columnName": "DeliveryUrl",
                 "identifier": "Url"
               }
-            ]
+            ],
+            "entityType": "URL"
           },
           {
-            "entityType": "DNS",
             "fieldMappings": [
               {
                 "columnName": "DeliveryHost",
                 "identifier": "DomainName"
               }
-            ]
+            ],
+            "entityType": "DNS"
           }
         ],
         "alertDetailsOverride": {
           "alertSeverityColumnName": "AlertSeverity",
-          "alertDisplayNameFormat": "TajApps Android delivery link in email to {{RecipientEmailAddress}}: {{Defanged}}",
-          "alertDescriptionFormat": "An email to {{RecipientEmailAddress}} links to {{Defanged}}, a live Android malware delivery site of the TAJ APPS Android C2 Feed (delivery action in the custom details). Remove the message and check whether the recipient opened the link on a phone.\n"
+          "alertDescriptionFormat": "An email to {{RecipientEmailAddress}} links to {{Defanged}}, a live Android malware delivery site of the TAJ APPS Android C2 Feed (delivery action in the custom details). Remove the message and check whether the recipient opened the link on a phone.\n",
+          "alertDisplayNameFormat": "TajApps Android delivery link in email to {{RecipientEmailAddress}}: {{Defanged}}"
+        },
+        "tactics": [
+          "InitialAccess"
+        ],
+        "severity": "Medium",
+        "queryPeriod": "14d",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "name": "TAJ APPS Android C2 Feed - Email with a link to an Android malware delivery site",
+        "customDetails": {
+          "DeliveryLocation": "DeliveryLocation",
+          "DeliveryAction": "DeliveryAction",
+          "FeedStixId": "StixId",
+          "Sender": "SenderDefanged",
+          "TargetBrands": "BrandList",
+          "DeliverySite": "Defanged",
+          "IndicatorSource": "Source",
+          "TargetCountries": "CountryList",
+          "MalwareFamily": "Family",
+          "FeedConfidence": "Confidence",
+          "Subject": "Subject",
+          "SampleSHA256": "SampleSHA256"
         }
       }
     }

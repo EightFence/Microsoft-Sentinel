@@ -14,25 +14,14 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "query": "let query_frequency = 1h;\n// Set to true to include explicit Log access disable events; existing coverage is unchanged.\nlet include_explicit_log_access_disable = false;\nlet audit_properties = dynamic(['isauditenabled', 'isuseraccessauditenabled','isreadauditenabled']);\nlet audit_events = DataverseActivity\n    | where TimeGenerated >= ago(query_frequency)\n    | where Message in~ (\"Update\", \"UpdateAuditSettings\", \"Disable Organization Audit\",\n        \"User Access Audit is Disabled on the Organization\");\nunion\n    (\n    audit_events\n    | where Message in~ (\"Update\", \"UpdateAuditSettings\")\n    | where Fields has_any (audit_properties)\n    | mv-expand Fields\n    | extend AuditValue = Fields.Name, AuditEnabled = tobool(Fields.Value)\n    | where AuditValue in~ (audit_properties) and not (AuditEnabled)\n    ),\n    (\n    audit_events\n    | where Message =~ \"Disable Organization Audit\"\n    | extend AuditValue = dynamic(\"isauditenabled\"), AuditEnabled = false\n    ),\n    (\n    audit_events\n    | where include_explicit_log_access_disable\n        and Message =~ \"User Access Audit is Disabled on the Organization\"\n    | extend AuditValue = dynamic(\"isuseraccessauditenabled\"), AuditEnabled = false\n    )\n| extend\n    CloudAppId = int(32780),\n    AccountName = tostring(split(UserId, '@')[0]),\n    UPNSuffix = tostring(split(UserId, '@')[1])\n| project\n    TimeGenerated,\n    UserId,\n    ClientIp,\n    OriginalObjectId,\n    AuditValue,\n    AuditEnabled,\n    InstanceUrl,\n    CloudAppId,\n    AccountName,\n    UPNSuffix\n",
-        "name": "Dataverse - Audit logging disabled",
-        "status": "Available",
-        "severity": "Low",
-        "description": "Identifies a change in system audit configuration whereby audit logging is turned off. Additional coverage for explicit user access audit disable events is opt-in.",
-        "queryPeriod": "14d",
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "Audit settings changes were detected in {{InstanceUrl}}. {{AuditValue}} enabled: was set to {{AuditEnabled}}.",
-          "alertDisplayNameFormat": "Dataverse - Audit logging was disabled in {{InstanceUrl}} "
-        },
-        "tactics": [
-          "DefenseEvasion"
-        ],
-        "triggerOperator": "gt",
         "queryFrequency": "1h",
+        "status": "Available",
         "triggerThreshold": 0,
+        "description": "Identifies a change in system audit configuration whereby audit logging is turned off. Additional coverage for explicit user access audit disable events is opt-in.",
+        "query": "let query_frequency = 1h;\n// Set to true to include explicit Log access disable events; existing coverage is unchanged.\nlet include_explicit_log_access_disable = false;\nlet audit_properties = dynamic(['isauditenabled', 'isuseraccessauditenabled','isreadauditenabled']);\nlet audit_events = DataverseActivity\n    | where TimeGenerated >= ago(query_frequency)\n    | where Message in~ (\"Update\", \"UpdateAuditSettings\", \"Disable Organization Audit\",\n        \"User Access Audit is Disabled on the Organization\");\nunion\n    (\n    audit_events\n    | where Message in~ (\"Update\", \"UpdateAuditSettings\")\n    | where Fields has_any (audit_properties)\n    | mv-expand Fields\n    | extend AuditValue = Fields.Name, AuditEnabled = tobool(Fields.Value)\n    | where AuditValue in~ (audit_properties) and not (AuditEnabled)\n    ),\n    (\n    audit_events\n    | where Message =~ \"Disable Organization Audit\"\n    | extend AuditValue = dynamic(\"isauditenabled\"), AuditEnabled = false\n    ),\n    (\n    audit_events\n    | where include_explicit_log_access_disable\n        and Message =~ \"User Access Audit is Disabled on the Organization\"\n    | extend AuditValue = dynamic(\"isuseraccessauditenabled\"), AuditEnabled = false\n    )\n| extend\n    CloudAppId = int(32780),\n    AccountName = tostring(split(UserId, '@')[0]),\n    UPNSuffix = tostring(split(UserId, '@')[1])\n| project\n    TimeGenerated,\n    UserId,\n    ClientIp,\n    OriginalObjectId,\n    AuditValue,\n    AuditEnabled,\n    InstanceUrl,\n    CloudAppId,\n    AccountName,\n    UPNSuffix\n",
+        "triggerOperator": "gt",
         "entityMappings": [
           {
-            "entityType": "Account",
             "fieldMappings": [
               {
                 "columnName": "AccountName",
@@ -42,19 +31,19 @@
                 "columnName": "UPNSuffix",
                 "identifier": "UPNSuffix"
               }
-            ]
+            ],
+            "entityType": "Account"
           },
           {
-            "entityType": "IP",
             "fieldMappings": [
               {
                 "columnName": "ClientIp",
                 "identifier": "Address"
               }
-            ]
+            ],
+            "entityType": "IP"
           },
           {
-            "entityType": "CloudApplication",
             "fieldMappings": [
               {
                 "columnName": "CloudAppId",
@@ -64,9 +53,20 @@
                 "columnName": "InstanceUrl",
                 "identifier": "InstanceName"
               }
-            ]
+            ],
+            "entityType": "CloudApplication"
           }
         ],
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "Audit settings changes were detected in {{InstanceUrl}}. {{AuditValue}} enabled: was set to {{AuditEnabled}}.",
+          "alertDisplayNameFormat": "Dataverse - Audit logging was disabled in {{InstanceUrl}} "
+        },
+        "tactics": [
+          "DefenseEvasion"
+        ],
+        "name": "Dataverse - Audit logging disabled",
+        "severity": "Low",
+        "queryPeriod": "14d",
         "eventGroupingSettings": {
           "aggregationKind": "SingleAlert"
         }
