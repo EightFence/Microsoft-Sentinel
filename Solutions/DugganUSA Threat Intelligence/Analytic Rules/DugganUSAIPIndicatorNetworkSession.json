@@ -14,11 +14,10 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "queryFrequency": "1h",
-        "status": "Available",
-        "triggerThreshold": 0,
         "description": "Identifies network sessions, normalized by the ASIM NetworkSession schema, to or from active DugganUSA IPv4 indicators, in both directions: a host inside the estate connected to an indicator, or an indicator connected in. Indicators are selected by a TAXII friendly name containing \"DugganUSA\" or by the DugganUSA STIX identity (created_by_ref), so a renamed connector still matches. Expired (ValidUntil in the past), inactive and deleted indicators are excluded. The confidence score is a dial for you to set, not a verdict: the rule defaults to 80. Requires the ASIM NetworkSession parsers and network telemetry in the workspace.\n",
-        "query": "let dugganusa_identity = \"identity--f4a8c3d2-1b9e-4f7a-8c2d-9e3f5b6a7c8d\";\nlet ioc_lookback = 14d;\nlet session_lookback = 1h;\nlet confidence_floor = 80;\nlet DugganUSA_IPs =\n    ThreatIntelIndicators\n    | where TimeGenerated >= ago(ioc_lookback)\n    | where SourceSystem has \"DugganUSA\" or tostring(Data.created_by_ref) == dugganusa_identity\n    | where ObservableKey == \"ipv4-addr:value\"\n    | where isnotempty(ObservableValue)\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted == false\n    | where isempty(ValidUntil) or ValidUntil > now()\n    | where Confidence >= confidence_floor\n    | project\n        TI_ip           = tostring(ObservableValue),\n        Confidence,\n        IndicatorName   = tostring(Data.name),\n        IndicatorStixId = tostring(Data.id),\n        ValidUntil;\nlet Sessions =\n    _Im_NetworkSession(starttime = ago(session_lookback), endtime = now())\n    | project TimeGenerated, SrcIpAddr, DstIpAddr, DstPortNumber, SrcHostname, DstHostname, DvcAction, EventVendor, EventProduct;\nunion\n    (Sessions | extend TI_ip = DstIpAddr, LocalIp = SrcIpAddr, LocalHostname = SrcHostname, Direction = \"to indicator\"),\n    (Sessions | extend TI_ip = SrcIpAddr, LocalIp = DstIpAddr, LocalHostname = DstHostname, Direction = \"from indicator\")\n| where isnotempty(TI_ip)\n| join kind=inner DugganUSA_IPs on TI_ip\n| where isempty(ValidUntil) or TimeGenerated < ValidUntil\n| summarize\n    FirstSeen    = min(TimeGenerated),\n    LastSeen     = max(TimeGenerated),\n    SessionCount = count(),\n    LocalIps     = make_set(LocalIp, 50),\n    LocalHosts   = make_set(LocalHostname, 50),\n    DstPorts     = make_set(DstPortNumber, 20),\n    Actions      = make_set(DvcAction, 10),\n    SeenBy       = make_set(strcat(EventVendor, \" \", EventProduct), 10)\n    by TI_ip, Direction, Confidence, IndicatorName, IndicatorStixId\n| extend\n    LocalIp   = tostring(LocalIps[0]),\n    LocalHost = tostring(LocalHosts[0])\n| extend timestamp = LastSeen\n| order by Confidence desc, SessionCount desc\n",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
         "triggerOperator": "gt",
         "entityMappings": [
           {
@@ -49,42 +48,43 @@
             "entityType": "Host"
           }
         ],
+        "status": "Available",
+        "tactics": [
+          "CommandAndControl"
+        ],
+        "suppressionDuration": "1h",
+        "triggerThreshold": 0,
+        "query": "let dugganusa_identity = \"identity--f4a8c3d2-1b9e-4f7a-8c2d-9e3f5b6a7c8d\";\nlet ioc_lookback = 14d;\nlet session_lookback = 1h;\nlet confidence_floor = 80;\nlet DugganUSA_IPs =\n    ThreatIntelIndicators\n    | where TimeGenerated >= ago(ioc_lookback)\n    | where SourceSystem has \"DugganUSA\" or tostring(Data.created_by_ref) == dugganusa_identity\n    | where ObservableKey == \"ipv4-addr:value\"\n    | where isnotempty(ObservableValue)\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted == false\n    | where isempty(ValidUntil) or ValidUntil > now()\n    | where Confidence >= confidence_floor\n    | project\n        TI_ip           = tostring(ObservableValue),\n        Confidence,\n        IndicatorName   = tostring(Data.name),\n        IndicatorStixId = tostring(Data.id),\n        ValidUntil;\nlet Sessions =\n    _Im_NetworkSession(starttime = ago(session_lookback), endtime = now())\n    | project TimeGenerated, SrcIpAddr, DstIpAddr, DstPortNumber, SrcHostname, DstHostname, DvcAction, EventVendor, EventProduct;\nunion\n    (Sessions | extend TI_ip = DstIpAddr, LocalIp = SrcIpAddr, LocalHostname = SrcHostname, Direction = \"to indicator\"),\n    (Sessions | extend TI_ip = SrcIpAddr, LocalIp = DstIpAddr, LocalHostname = DstHostname, Direction = \"from indicator\")\n| where isnotempty(TI_ip)\n| join kind=inner DugganUSA_IPs on TI_ip\n| where isempty(ValidUntil) or TimeGenerated < ValidUntil\n| summarize\n    FirstSeen    = min(TimeGenerated),\n    LastSeen     = max(TimeGenerated),\n    SessionCount = count(),\n    LocalIps     = make_set(LocalIp, 50),\n    LocalHosts   = make_set(LocalHostname, 50),\n    DstPorts     = make_set(DstPortNumber, 20),\n    Actions      = make_set(DvcAction, 10),\n    SeenBy       = make_set(strcat(EventVendor, \" \", EventProduct), 10)\n    by TI_ip, Direction, Confidence, IndicatorName, IndicatorStixId\n| extend\n    LocalIp   = tostring(LocalIps[0]),\n    LocalHost = tostring(LocalHosts[0])\n| extend timestamp = LastSeen\n| order by Confidence desc, SessionCount desc\n",
+        "queryFrequency": "1h",
+        "severity": "Medium",
+        "suppressionEnabled": false,
         "alertDetailsOverride": {
           "alertDescriptionFormat": "A network session was seen {{Direction}} {{TI_ip}}, an IPv4 indicator in the DugganUSA feed at confidence {{Confidence}}. Review the local IPs and hosts in the alert and the indicator in the Threat intelligence page.\n",
           "alertDisplayNameFormat": "DugganUSA: network session {{Direction}} {{TI_ip}}"
         },
-        "tactics": [
-          "CommandAndControl"
-        ],
-        "severity": "Medium",
-        "queryPeriod": "14d",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
-        "suppressionDuration": "1h",
+        "name": "DugganUSA - IP indicator matched in network sessions (ASIM)",
         "incidentConfiguration": {
-          "createIncident": true,
           "groupingConfiguration": {
+            "enabled": true,
+            "lookbackDuration": "P1D",
             "reopenClosedIncident": false,
+            "matchingMethod": "Selected",
             "groupByEntities": [
               "IP"
-            ],
-            "lookbackDuration": "P1D",
-            "matchingMethod": "Selected",
-            "enabled": true
-          }
+            ]
+          },
+          "createIncident": true
         },
-        "name": "DugganUSA - IP indicator matched in network sessions (ASIM)",
-        "suppressionEnabled": false,
         "customDetails": {
-          "DeviceActions": "Actions",
-          "ObservedBy": "SeenBy",
-          "DstPorts": "DstPorts",
-          "IndicatorStixId": "IndicatorStixId",
+          "SessionCount": "SessionCount",
           "Confidence": "Confidence",
+          "DeviceActions": "Actions",
+          "IndicatorStixId": "IndicatorStixId",
           "Direction": "Direction",
-          "SessionCount": "SessionCount"
-        }
+          "ObservedBy": "SeenBy",
+          "DstPorts": "DstPorts"
+        },
+        "queryPeriod": "14d"
       }
     }
   ]
