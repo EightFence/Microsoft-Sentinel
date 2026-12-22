@@ -1,0 +1,118 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/e87b27ca-aa44-4c85-8cd7-7903b509710e')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/e87b27ca-aa44-4c85-8cd7-7903b509710e')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "Am I Being Pwned raised an urgent alert for {{MalwareName}} ({{ExtensionId}}). Review the alert reason and issue state in the custom details.",
+          "alertDynamicProperties": [
+            {
+              "value": "DashboardUrl",
+              "alertProperty": "AlertLink"
+            }
+          ],
+          "alertDisplayNameFormat": "AIBP urgent alert - {{MalwareName}} ({{AlertReason}})"
+        },
+        "name": "AIBP - Urgent extension alert",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "tactics": [
+          "CredentialAccess",
+          "Persistence"
+        ],
+        "severity": "High",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "MalwareName"
+              },
+              {
+                "identifier": "Category",
+                "columnName": "IssueKind"
+              }
+            ],
+            "entityType": "Malware"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "Host1"
+              }
+            ],
+            "entityType": "Host"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "Host2"
+              }
+            ],
+            "entityType": "Host"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "User1"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "User2"
+              }
+            ],
+            "entityType": "Account"
+          }
+        ],
+        "queryPeriod": "1d",
+        "customDetails": {
+          "AffectedMachines": "AffectedMachines",
+          "ThreatId": "ThreatId",
+          "AlertReason": "AlertReason",
+          "ExtensionId": "ExtensionId",
+          "InstallCount": "InstallCount",
+          "StealsLogins": "StealsLogins",
+          "RemoteCode": "RemoteCode",
+          "IssueState": "IssueState"
+        },
+        "triggerOperator": "gt",
+        "status": "Available",
+        "suppressionDuration": "5h",
+        "triggerThreshold": 0,
+        "query": "AIBPEvents_CL\n// Use ingestion time to include delayed events.\n| where ingestion_time() > ago(15m)\n| where EventType == \"alert.raised\" and AlertTier == \"urgent\"\n| summarize arg_max(TimeGenerated, *) by AlertId\n| extend MalwareName = iif(isnotempty(ExtensionName), ExtensionName, ExtensionId)\n| extend Host1 = iif(array_length(Affected) > 0, tostring(Affected[0].machineName), \"\"), Host2 = iif(array_length(Affected) > 1, tostring(Affected[1].machineName), \"\")\n| extend User1 = iif(array_length(Affected) > 0, tostring(Affected[0].userEmail), \"\"), User2 = iif(array_length(Affected) > 1, tostring(Affected[1].userEmail), \"\")\n| project TimeGenerated, AlertId, AlertReason, ThreatId, ExtensionId, ExtensionName, MalwareName, IssueKind, Severity, IssueState, StealsLogins, RemoteCode, InstallCount, AffectedMachines, DashboardUrl, Host1, Host2, User1, User2",
+        "description": "Identifies urgent browser extension alerts from Am I Being Pwned, including extensions that can steal logins and extensions that continue running after a block. Review the alert reason and issue state in the custom details.",
+        "queryFrequency": "15m",
+        "suppressionEnabled": false,
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "lookbackDuration": "1d",
+            "reopenClosedIncident": false,
+            "enabled": true,
+            "matchingMethod": "AllEntities"
+          }
+        }
+      }
+    }
+  ]
+}

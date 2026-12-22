@@ -1,0 +1,75 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/d1a74334-ad63-4b1b-9d92-95440581ad6f')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/d1a74334-ad63-4b1b-9d92-95440581ad6f')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "The Am I Being Pwned browser agent was removed from {{DeviceLabel}} ({{Platform}}). Check whether the removal was expected.",
+          "alertDisplayNameFormat": "AIBP browser agent removed from {{DeviceLabel}}"
+        },
+        "name": "AIBP - Browser agent removed from device",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "tactics": [
+          "DefenseEvasion"
+        ],
+        "severity": "Medium",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "IdentityEmail"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "MachineName"
+              }
+            ],
+            "entityType": "Host"
+          }
+        ],
+        "queryPeriod": "1d",
+        "customDetails": {
+          "EnrolledDays": "EnrolledDays",
+          "Platform": "Platform",
+          "DeviceId": "DeviceId"
+        },
+        "triggerOperator": "gt",
+        "status": "Available",
+        "suppressionDuration": "5h",
+        "triggerThreshold": 0,
+        "query": "AIBPEvents_CL\n// Use ingestion time to include delayed events.\n| where ingestion_time() > ago(1h)\n| where EventType == \"device.uninstalled\"\n| summarize arg_max(TimeGenerated, *) by EventId\n| extend EnrolledDays = toint(Data.enrolledDays), LastSeenAt = todatetime(Data.lastSeenAt)\n| extend DeviceLabel = iif(isempty(MachineName), DeviceId, MachineName)\n| project TimeGenerated, DeviceId, DeviceLabel, MachineName, IdentityEmail, Platform, EnrolledDays, LastSeenAt",
+        "description": "Identifies removal of the Am I Being Pwned browser agent. Removal stops reporting from that agent. Check whether the device was retired or reimaged and whether another source still reports its extensions.",
+        "queryFrequency": "1h",
+        "suppressionEnabled": false,
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "lookbackDuration": "1d",
+            "reopenClosedIncident": false,
+            "enabled": true,
+            "matchingMethod": "AllEntities"
+          }
+        }
+      }
+    }
+  ]
+}
