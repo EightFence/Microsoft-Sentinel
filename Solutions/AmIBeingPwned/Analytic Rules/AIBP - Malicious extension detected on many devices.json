@@ -14,25 +14,39 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "Am I Being Pwned detected the browser extension {{MalwareName}} ({{ExtensionId}}) on {{AffectedMachines}} devices. See custom details for the risk rating and the installation count across inventory sources.",
-          "alertDynamicProperties": [
-            {
-              "value": "DashboardUrl",
-              "alertProperty": "AlertLink"
-            }
-          ],
-          "alertDisplayNameFormat": "AIBP - {{MalwareName}} detected on {{AffectedMachines}} devices"
+        "suppressionEnabled": false,
+        "description": "Identifies malicious or unanalyzable browser extensions reported on at least 10 distinct devices in an alert. Adjust DeviceThreshold to suit the size of your fleet.",
+        "query": "let DeviceThreshold = 10;\n// Alerts carry the full distinct machine count. The affected array lists at most 50.\nlet Reasons = AIBPEvents_CL\n| where EventType == \"threat.detected\" and isnotempty(ThreatId)\n| summarize arg_max(TimeGenerated, Data) by ThreatId\n| project ThreatId, FlaggedReason = iif(array_length(Data.threats) > 0, tostring(Data.threats[0].flaggedReason), \"\");\nAIBPEvents_CL\n| where ingestion_time() > ago(1h)\n| where EventType == \"alert.raised\" and IssueKind in (\"malicious\", \"unanalyzable\")\n| where isnotnull(AffectedMachines) and AffectedMachines >= DeviceThreshold\n| summarize arg_max(TimeGenerated, *) by ThreatId\n| join kind=leftouter Reasons on ThreatId\n| extend MalwareName = iif(isnotempty(ExtensionName), ExtensionName, ExtensionId)\n| extend Host1 = iif(array_length(Affected) > 0, tostring(Affected[0].machineName), \"\"), Host2 = iif(array_length(Affected) > 1, tostring(Affected[1].machineName), \"\")\n| extend User1 = iif(array_length(Affected) > 0, tostring(Affected[0].userEmail), \"\"), User2 = iif(array_length(Affected) > 1, tostring(Affected[1].userEmail), \"\")\n| project TimeGenerated, EventId, ThreatId, ExtensionId, ExtensionName, MalwareName, Severity, InstallCount, AffectedMachines, FlaggedReason, DashboardUrl, Host1, Host2, User1, User2",
+        "suppressionDuration": "5h",
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "lookbackDuration": "1d",
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "matchingMethod": "AllEntities"
+          }
         },
-        "name": "AIBP - Malicious extension detected on many devices",
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
+        "status": "Available",
+        "triggerThreshold": 0,
         "tactics": [
           "Persistence",
           "Collection"
         ],
-        "severity": "High",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "Am I Being Pwned detected the browser extension {{MalwareName}} ({{ExtensionId}}) on {{AffectedMachines}} devices. See custom details for the risk rating and the installation count across inventory sources.",
+          "alertDisplayNameFormat": "AIBP - {{MalwareName}} detected on {{AffectedMachines}} devices",
+          "alertDynamicProperties": [
+            {
+              "alertProperty": "AlertLink",
+              "value": "DashboardUrl"
+            }
+          ]
+        },
+        "triggerOperator": "gt",
         "entityMappings": [
           {
             "fieldMappings": [
@@ -80,32 +94,18 @@
             "entityType": "Account"
           }
         ],
-        "queryPeriod": "1d",
-        "customDetails": {
-          "AffectedMachines": "AffectedMachines",
-          "FlaggedReason": "FlaggedReason",
-          "ExtensionId": "ExtensionId",
-          "InstallCount": "InstallCount",
-          "RiskRating": "Severity",
-          "ThreatId": "ThreatId"
-        },
-        "triggerOperator": "gt",
-        "status": "Available",
-        "suppressionDuration": "5h",
-        "triggerThreshold": 0,
-        "query": "let DeviceThreshold = 10;\n// Alerts carry the full distinct machine count. The affected array lists at most 50.\nlet Reasons = AIBPEvents_CL\n| where EventType == \"threat.detected\" and isnotempty(ThreatId)\n| summarize arg_max(TimeGenerated, Data) by ThreatId\n| project ThreatId, FlaggedReason = iif(array_length(Data.threats) > 0, tostring(Data.threats[0].flaggedReason), \"\");\nAIBPEvents_CL\n| where ingestion_time() > ago(1h)\n| where EventType == \"alert.raised\" and IssueKind in (\"malicious\", \"unanalyzable\")\n| where isnotnull(AffectedMachines) and AffectedMachines >= DeviceThreshold\n| summarize arg_max(TimeGenerated, *) by ThreatId\n| join kind=leftouter Reasons on ThreatId\n| extend MalwareName = iif(isnotempty(ExtensionName), ExtensionName, ExtensionId)\n| extend Host1 = iif(array_length(Affected) > 0, tostring(Affected[0].machineName), \"\"), Host2 = iif(array_length(Affected) > 1, tostring(Affected[1].machineName), \"\")\n| extend User1 = iif(array_length(Affected) > 0, tostring(Affected[0].userEmail), \"\"), User2 = iif(array_length(Affected) > 1, tostring(Affected[1].userEmail), \"\")\n| project TimeGenerated, EventId, ThreatId, ExtensionId, ExtensionName, MalwareName, Severity, InstallCount, AffectedMachines, FlaggedReason, DashboardUrl, Host1, Host2, User1, User2",
-        "description": "Identifies malicious or unanalyzable browser extensions reported on at least 10 distinct devices in an alert. Adjust DeviceThreshold to suit the size of your fleet.",
         "queryFrequency": "1h",
-        "suppressionEnabled": false,
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "lookbackDuration": "1d",
-            "reopenClosedIncident": false,
-            "enabled": true,
-            "matchingMethod": "AllEntities"
-          }
-        }
+        "customDetails": {
+          "RiskRating": "Severity",
+          "ExtensionId": "ExtensionId",
+          "FlaggedReason": "FlaggedReason",
+          "AffectedMachines": "AffectedMachines",
+          "ThreatId": "ThreatId",
+          "InstallCount": "InstallCount"
+        },
+        "queryPeriod": "1d",
+        "name": "AIBP - Malicious extension detected on many devices",
+        "severity": "High"
       }
     }
   ]
