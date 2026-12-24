@@ -1,0 +1,125 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/78c14988-45b3-49f0-a3e6-7bdd9626dc02')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/78c14988-45b3-49f0-a3e6-7bdd9626dc02')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerOperator": "gt",
+        "queryPeriod": "1h",
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "lookbackDuration": "P1D",
+            "reopenClosedIncident": false,
+            "matchingMethod": "Selected",
+            "groupByCustomDetails": [
+              "SpikerzWorkspaceId"
+            ],
+            "enabled": true
+          }
+        },
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "ActorEmail"
+              },
+              {
+                "identifier": "Name",
+                "columnName": "ActorUpnName"
+              },
+              {
+                "identifier": "UPNSuffix",
+                "columnName": "ActorUpnSuffix"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "TargetEmail"
+              },
+              {
+                "identifier": "Name",
+                "columnName": "TargetUpnName"
+              },
+              {
+                "identifier": "UPNSuffix",
+                "columnName": "TargetUpnSuffix"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SourceIp"
+              }
+            ],
+            "entityType": "IP"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AppName"
+              },
+              {
+                "identifier": "InstanceName",
+                "columnName": "WorkspaceName"
+              }
+            ],
+            "entityType": "CloudApplication"
+          }
+        ],
+        "description": "Identifies changes in the Spikerz console that weaken a security control of the Spikerz workspace: SSO or two-factor enforcement turned off, a user's second factors cleared or removed, SCIM provisioning or identity provider groups disconnected, the step-up authentication policy relaxed, alert delivery to an integration turned off or redirected to a different destination, or alert types turned off for a channel.\nAn attacker who gets into a Spikerz admin account turns these controls off to keep access and to hide what happens next.\nChanges that turn off enforcement, clear a user's second factors, turn off or redirect alert delivery, or turn off alert types for the SIEM channel are high severity, and the rest are medium.\n",
+        "tactics": [
+          "DefenseEvasion",
+          "Persistence",
+          "CredentialAccess"
+        ],
+        "name": "Spikerz - Security control weakened in Spikerz",
+        "customDetails": {
+          "AffectedUser": "TargetEmail",
+          "SpikerzWorkspaceId": "WorkspaceId",
+          "Detail": "Detail",
+          "SpikerzStaff": "SpikerzStaff",
+          "Device": "Device",
+          "ChangedBy": "Actor",
+          "Location": "Location",
+          "SpikerzEventId": "EventId",
+          "Change": "Change",
+          "SpikerzWorkspace": "WorkspaceName",
+          "EventAction": "EventAction"
+        },
+        "status": "Available",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{ChangeSummary}}",
+          "alertSeverityColumnName": "Severity",
+          "alertDisplayNameFormat": "Spikerz - {{Change}} in {{WorkspaceName}}"
+        },
+        "severity": "Medium",
+        "query": "let RunInterval = 15m;\nlet IngestionDelay = 30m;\nlet KnownActions = dynamic([\n    \"sso_enforcement_updated\", \"two_factor_login_enforcement_updated\", \"two_factor_login_second_factors_cleared\",\n    \"two_factor_login_recovery_completed\", \"two_factor_login_method_disabled\", \"scim_provisioning_disconnected\",\n    \"user_group_idp_disconnected\", \"step_up_policy_updated\",\n    \"alert_delivery_disabled\", \"alert_delivery_redirected\", \"alert_toggles_disabled\"]);\nSpikerz_AuditLogs_CL\n| where TimeGenerated > ago(RunInterval + IngestionDelay)\n| where ingestion_time() > ago(RunInterval)\n| where EventAction in (KnownActions)\n| where coalesce(IsTest, false) == false\n| where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n| extend\n    Enforced = tostring(Metadata.enforced),\n    RequireTwoFactor = tostring(Metadata.requireTwoFactorAuth),\n    Setting = tostring(Metadata.setting),\n    Channel = tostring(Metadata.channel),\n    DisabledGroups = strcat_array(Metadata.disabledGroups, \", \"),\n    StepUpRelaxed = EventAction == \"step_up_policy_updated\" and (tostring(Metadata.adminActions) == \"false\" or tostring(Metadata.credentialReveal) == \"false\" or tostring(Metadata.everyone) == \"false\")\n| extend Change = case(\n    EventAction == \"sso_enforcement_updated\" and Enforced == \"false\", \"SSO enforcement turned off\",\n    EventAction == \"two_factor_login_enforcement_updated\" and RequireTwoFactor == \"false\", \"Two-factor enforcement turned off\",\n    EventAction == \"two_factor_login_second_factors_cleared\", \"Second factors of a user cleared\",\n    EventAction == \"two_factor_login_recovery_completed\", \"Second factors of a user cleared by two-factor recovery\",\n    EventAction == \"two_factor_login_method_disabled\", \"Second factor removed by a user\",\n    EventAction == \"scim_provisioning_disconnected\", \"SCIM provisioning disconnected\",\n    EventAction == \"user_group_idp_disconnected\", \"Identity provider groups disconnected\",\n    StepUpRelaxed, \"Step-up authentication policy relaxed\",\n    EventAction == \"alert_delivery_disabled\", \"Alert delivery to an integration turned off\",\n    EventAction == \"alert_delivery_redirected\", \"Alert delivery redirected to a different destination\",\n    EventAction == \"alert_toggles_disabled\", strcat(\"Alert types turned off for the \", Channel, \" channel\"),\n    \"\")\n| where isnotempty(Change)\n| extend\n    Severity = case(\n      EventAction in (\"sso_enforcement_updated\", \"two_factor_login_enforcement_updated\", \"two_factor_login_second_factors_cleared\", \"alert_delivery_disabled\", \"alert_delivery_redirected\"), \"High\",\n      EventAction == \"alert_toggles_disabled\" and Channel == \"siem\", \"High\",\n      \"Medium\"),\n    EventTime = coalesce(EventTime, TimeGenerated),\n    ActorEmail = tolower(InitiatedByEmail),\n    SpikerzStaff = tolower(ActingAdminEmail),\n    TargetEmail = tolower(tostring(Metadata.targetEmail)),\n    Detail = coalesce(\n      tostring(Metadata.twoFactorMethod),\n      tostring(Metadata.provider),\n      iff(isnotempty(DisabledGroups), strcat(\"Disabled alert groups: \", DisabledGroups), \"\"),\n      iff(EventAction == \"alert_delivery_redirected\", strcat(\"Setting: \", Setting, \", from \", tostring(Metadata.before.url), \" to \", tostring(Metadata.after.url)), \"\"),\n      iff(isnotempty(Setting), strcat(\"Setting: \", Setting), \"\")),\n    AppName = \"Spikerz\"\n| extend\n    Actor = coalesce(ActorEmail, InitiatedByName, InitiatedByType),\n    ActorUpnName = tostring(split(ActorEmail, \"@\")[0]),\n    ActorUpnSuffix = tostring(split(ActorEmail, \"@\")[1]),\n    TargetUpnName = tostring(split(TargetEmail, \"@\")[0]),\n    TargetUpnSuffix = tostring(split(TargetEmail, \"@\")[1])\n| extend ChangeSummary = strcat(\n    Change, \" in Spikerz workspace \", WorkspaceName, \" at \", format_datetime(EventTime, \"yyyy-MM-dd HH:mm\"), \" UTC (\", EventAction, \").\",\n    iff(isnotempty(Actor), strcat(\" Changed by: \", Actor, \".\"), \"\"),\n    iff(isnotempty(SpikerzStaff), strcat(\" Spikerz staff member: \", SpikerzStaff, \".\"), \"\"),\n    iff(isnotempty(TargetEmail), strcat(\" Affected user: \", TargetEmail, \".\"), \"\"),\n    iff(isnotempty(Detail), strcat(\" Detail: \", Detail, \".\"), \"\"),\n    iff(isnotempty(SourceIp), strcat(\" Source IP address: \", SourceIp, \".\"), \"\"),\n    iff(isnotempty(Location), strcat(\" Location: \", Location, \".\"), \"\"))\n| project EventTime, EventId, EventAction, Change, Severity, WorkspaceId, WorkspaceName, AppName, Actor, ActorEmail, ActorUpnName, ActorUpnSuffix, SpikerzStaff, TargetEmail, TargetUpnName, TargetUpnSuffix, Detail, SourceIp, Device, Location, ChangeSummary\n",
+        "queryFrequency": "15m",
+        "triggerThreshold": 0,
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        }
+      }
+    }
+  ]
+}

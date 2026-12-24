@@ -14,24 +14,41 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "triggerOperator": "gt",
         "suppressionEnabled": false,
-        "description": "Identifies every DugganUSA IPv4 and IPv6 indicator that failed to sign in to Microsoft Entra ID (interactive and non-interactive) in the last 24 hours, and lists them once a day in one Informational alert with attempt counts and the accounts targeted. It exists so failed attempts from listed addresses are recorded without paging anyone: only result codes known to mean the credential was rejected are counted here (bad password, locked out, unknown or disabled user, unknown tenant). Every other outcome, including a success, a password accepted and then stopped by MFA or Conditional Access, and any unrecognized code, alerts at High in the companion rule \"DugganUSA - working credential used from a DugganUSA IP indicator\", so neither rule drops an attempt. No row cap: every listed address that failed is in the alert. Indicators are selected by a TAXII friendly name containing \"DugganUSA\" or by the DugganUSA STIX identity (created_by_ref). Expired, inactive and deleted indicators are excluded. The confidence floor defaults to 80 and is a dial for you to set. Requires Entra ID sign-in logs in the workspace (Microsoft Entra ID P1 or P2 for the diagnostic export).\n",
-        "suppressionDuration": "1h",
+        "queryPeriod": "14d",
         "incidentConfiguration": {
           "createIncident": true,
           "groupingConfiguration": {
             "lookbackDuration": "P7D",
-            "enabled": true,
             "reopenClosedIncident": false,
-            "matchingMethod": "AllEntities"
+            "matchingMethod": "AllEntities",
+            "enabled": true
           }
         },
         "eventGroupingSettings": {
           "aggregationKind": "SingleAlert"
         },
+        "description": "Identifies every DugganUSA IPv4 and IPv6 indicator that failed to sign in to Microsoft Entra ID (interactive and non-interactive) in the last 24 hours, and lists them once a day in one Informational alert with attempt counts and the accounts targeted. It exists so failed attempts from listed addresses are recorded without paging anyone: only result codes known to mean the credential was rejected are counted here (bad password, locked out, unknown or disabled user, unknown tenant). Every other outcome, including a success, a password accepted and then stopped by MFA or Conditional Access, and any unrecognized code, alerts at High in the companion rule \"DugganUSA - working credential used from a DugganUSA IP indicator\", so neither rule drops an attempt. No row cap: every listed address that failed is in the alert. Indicators are selected by a TAXII friendly name containing \"DugganUSA\" or by the DugganUSA STIX identity (created_by_ref). Expired, inactive and deleted indicators are excluded. The confidence floor defaults to 80 and is a dial for you to set. Requires Entra ID sign-in logs in the workspace (Microsoft Entra ID P1 or P2 for the diagnostic export).\n",
+        "tactics": [
+          "CredentialAccess"
+        ],
+        "suppressionDuration": "1h",
+        "name": "DugganUSA - daily digest of failed sign-ins from DugganUSA IP indicators",
+        "customDetails": {
+          "AccountCount": "AccountCount",
+          "Attempts": "Attempts",
+          "Confidence": "Confidence"
+        },
         "status": "Available",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "Failed sign-in attempts from DugganUSA-listed IP addresses in the last 24 hours, rolled into one alert. Only rejected credentials are included here; every other outcome raises its own High alert. Open the alert's events for the per-address list.\n",
+          "alertDisplayNameFormat": "DugganUSA: daily digest of failed sign-ins from listed IPs"
+        },
+        "severity": "Informational",
+        "query": "let dugganusa_identity = \"identity--f4a8c3d2-1b9e-4f7a-8c2d-9e3f5b6a7c8d\";\nlet ioc_lookback = 14d;\nlet signin_lookback = 1d;\nlet confidence_floor = 80;\n// IPv6 has many spellings (2001:db8::1 = 2001:0db8:0:0:0:0:0:1): join on parse_ipv6, which gives one canonical form.\nlet ipkey = (ip:string) { iff(ip has \":\", tostring(parse_ipv6(ip)), tolower(ip)) };\nlet DugganUSA_IPs =\n    ThreatIntelIndicators\n    | where TimeGenerated >= ago(ioc_lookback)\n    | where SourceSystem has \"DugganUSA\" or tostring(Data.created_by_ref) == dugganusa_identity\n    | where ObservableKey in (\"ipv4-addr:value\", \"ipv6-addr:value\")\n    | where isnotempty(ObservableValue)\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted == false\n    | where isempty(ValidUntil) or ValidUntil > now()\n    | where Confidence >= confidence_floor\n    | extend IpKey = ipkey(tostring(ObservableValue))\n    | summarize Confidence = max(Confidence), ValidUntil = max(ValidUntil), IndicatorIp = take_any(tostring(ObservableValue)) by IpKey;\nlet Failures =\n    union isfuzzy=true\n      (SigninLogs | where TimeGenerated >= ago(signin_lookback)),\n      (AADNonInteractiveUserSignInLogs | where TimeGenerated >= ago(signin_lookback))\n    // Only result codes known to mean the credential was REJECTED (bad password, locked out, no such user,\n    // no password, disabled, validation failed, no such tenant). Every other code, known or not, alerts at High\n    // in the companion rule, so nothing from a listed address is dropped by either rule (fail closed).\n    | where tostring(ResultType) in (\"50126\", \"50053\", \"50034\", \"50056\", \"50057\", \"50064\", \"50128\", \"50059\")\n    | extend IpKey = ipkey(IPAddress)\n    | project SigninTime = TimeGenerated, IpKey, UserPrincipalName, ResultType;\nDugganUSA_IPs\n| join kind=inner Failures on IpKey\n| where isempty(ValidUntil) or SigninTime < ValidUntil\n| summarize\n    FirstAttempt = min(SigninTime),\n    LastAttempt  = max(SigninTime),\n    Attempts     = count(),\n    AccountCount = dcount(UserPrincipalName),\n    Accounts     = make_set(UserPrincipalName, 20),\n    ResultTypes  = make_set(tostring(ResultType), 10)\n    by IndicatorIp, Confidence\n| order by AccountCount desc, Attempts desc\n| extend timestamp = LastAttempt\n",
+        "queryFrequency": "1d",
         "triggerThreshold": 0,
-        "triggerOperator": "gt",
         "entityMappings": [
           {
             "fieldMappings": [
@@ -42,24 +59,7 @@
             ],
             "entityType": "IP"
           }
-        ],
-        "queryFrequency": "1d",
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "Failed sign-in attempts from DugganUSA-listed IP addresses in the last 24 hours, rolled into one alert. Only rejected credentials are included here; every other outcome raises its own High alert. Open the alert's events for the per-address list.\n",
-          "alertDisplayNameFormat": "DugganUSA: daily digest of failed sign-ins from listed IPs"
-        },
-        "customDetails": {
-          "AccountCount": "AccountCount",
-          "Attempts": "Attempts",
-          "Confidence": "Confidence"
-        },
-        "queryPeriod": "14d",
-        "name": "DugganUSA - daily digest of failed sign-ins from DugganUSA IP indicators",
-        "tactics": [
-          "CredentialAccess"
-        ],
-        "query": "let dugganusa_identity = \"identity--f4a8c3d2-1b9e-4f7a-8c2d-9e3f5b6a7c8d\";\nlet ioc_lookback = 14d;\nlet signin_lookback = 1d;\nlet confidence_floor = 80;\n// IPv6 has many spellings (2001:db8::1 = 2001:0db8:0:0:0:0:0:1): join on parse_ipv6, which gives one canonical form.\nlet ipkey = (ip:string) { iff(ip has \":\", tostring(parse_ipv6(ip)), tolower(ip)) };\nlet DugganUSA_IPs =\n    ThreatIntelIndicators\n    | where TimeGenerated >= ago(ioc_lookback)\n    | where SourceSystem has \"DugganUSA\" or tostring(Data.created_by_ref) == dugganusa_identity\n    | where ObservableKey in (\"ipv4-addr:value\", \"ipv6-addr:value\")\n    | where isnotempty(ObservableValue)\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted == false\n    | where isempty(ValidUntil) or ValidUntil > now()\n    | where Confidence >= confidence_floor\n    | extend IpKey = ipkey(tostring(ObservableValue))\n    | summarize Confidence = max(Confidence), ValidUntil = max(ValidUntil), IndicatorIp = take_any(tostring(ObservableValue)) by IpKey;\nlet Failures =\n    union isfuzzy=true\n      (SigninLogs | where TimeGenerated >= ago(signin_lookback)),\n      (AADNonInteractiveUserSignInLogs | where TimeGenerated >= ago(signin_lookback))\n    // Only result codes known to mean the credential was REJECTED (bad password, locked out, no such user,\n    // no password, disabled, validation failed, no such tenant). Every other code, known or not, alerts at High\n    // in the companion rule, so nothing from a listed address is dropped by either rule (fail closed).\n    | where tostring(ResultType) in (\"50126\", \"50053\", \"50034\", \"50056\", \"50057\", \"50064\", \"50128\", \"50059\")\n    | extend IpKey = ipkey(IPAddress)\n    | project SigninTime = TimeGenerated, IpKey, UserPrincipalName, ResultType;\nDugganUSA_IPs\n| join kind=inner Failures on IpKey\n| where isempty(ValidUntil) or SigninTime < ValidUntil\n| summarize\n    FirstAttempt = min(SigninTime),\n    LastAttempt  = max(SigninTime),\n    Attempts     = count(),\n    AccountCount = dcount(UserPrincipalName),\n    Accounts     = make_set(UserPrincipalName, 20),\n    ResultTypes  = make_set(tostring(ResultType), 10)\n    by IndicatorIp, Confidence\n| order by AccountCount desc, Attempts desc\n| extend timestamp = LastAttempt\n",
-        "severity": "Informational"
+        ]
       }
     }
   ]

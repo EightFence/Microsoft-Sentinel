@@ -1,0 +1,122 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/b7a45827-8b23-4ddf-9408-9fa769f18bba')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/b7a45827-8b23-4ddf-9408-9fa769f18bba')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerOperator": "gt",
+        "queryPeriod": "1d",
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "lookbackDuration": "P1D",
+            "reopenClosedIncident": false,
+            "matchingMethod": "Selected",
+            "groupByCustomDetails": [
+              "AssetKey"
+            ],
+            "enabled": true
+          }
+        },
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AssetName"
+              },
+              {
+                "identifier": "DisplayName",
+                "columnName": "AssetFullName"
+              },
+              {
+                "identifier": "CloudAppAccountId",
+                "columnName": "AccountId"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "FullName",
+                "columnName": "ActorEmail"
+              },
+              {
+                "identifier": "Name",
+                "columnName": "ActorUpnName"
+              },
+              {
+                "identifier": "UPNSuffix",
+                "columnName": "ActorUpnSuffix"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "Platform"
+              }
+            ],
+            "entityType": "CloudApplication"
+          },
+          {
+            "fieldMappings": [
+              {
+                "identifier": "Address",
+                "columnName": "SourceIp"
+              }
+            ],
+            "entityType": "IP"
+          }
+        ],
+        "description": "Identifies protected social media accounts where the platform restricted the account, asked for identity verification, or rejected three or more logins within an hour when a Spikerz user signed in with credentials from the Spikerz vault.\nPlatforms restrict or challenge logins when they see a takeover attempt, and reject logins when the stored credentials no longer work, for example after an attacker changed the password.\nThe alert is high severity when the same account had a Spikerz takeover alert, such as a suspicious login, a recovery change or a lockout, in the last 24 hours, medium when the platform restricted the account, and low otherwise.\n",
+        "tactics": [
+          "InitialAccess",
+          "CredentialAccess",
+          "Impact"
+        ],
+        "name": "Spikerz - Platform restricted or rejected the vaulted login",
+        "customDetails": {
+          "TakeoverAlertTypes": "TakeoverTypes",
+          "AssetKey": "AssetKey",
+          "SourceIps": "SourceIps",
+          "FailureReasons": "FailureReasons",
+          "SpikerzUsers": "SpikerzUsers",
+          "FailedLogins": "FailedLogins",
+          "LastSeen": "EndTime",
+          "FirstSeen": "StartTime",
+          "Verifications": "VerificationRequests",
+          "SpikerzAlertIds": "TakeoverAlertIds",
+          "SpikerzWorkspace": "WorkspaceName",
+          "Restrictions": "Restrictions"
+        },
+        "status": "Available",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{RejectionSummary}}",
+          "alertSeverityColumnName": "Severity",
+          "alertDisplayNameFormat": "Spikerz - {{Platform}} restricted or rejected the vaulted login to {{AssetName}}"
+        },
+        "severity": "Medium",
+        "query": "let RunInterval = 1h;\nlet IngestionDelay = 1h;\nlet TakeoverLookback = 1d;\nlet MinFailedLogins = 3;\nlet RejectionActions = dynamic([\"account_restriction_detected\", \"platform_login_failed\", \"identity_verification_required\"]);\nlet TakeoverAlertTypes = dynamic([\n    \"suspiciousActivityNewLogin\", \"unauthorizedUserDetected\", \"compromisedUserDetected\",\n    \"autoAccountLockoutNewLoginTriggered\", \"autoAccountLockoutNumberChangedTriggered\", \"autoAccountLockout2FAChangedTriggered\",\n    \"autoAccountLockoutFailed\", \"manualAccountLockoutActivated\", \"manualAccountLockoutFailed\",\n    \"emailChange\", \"emailRemoved\", \"phoneNumberChange\", \"phoneNumberRemoved\", \"2faChange\", \"2faRemoved\"]);\nlet Rejections = materialize(Spikerz_ActivityLogs_CL\n  | where TimeGenerated > ago(RunInterval + IngestionDelay)\n  | where ingestion_time() > ago(RunInterval)\n  | where EventAction in (RejectionActions)\n  | where coalesce(column_ifexists(\"IsTest\", false), false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | where isnotempty(AccountId)\n  | extend\n      EventTime = coalesce(EventTime, TimeGenerated),\n      FailureReason = tostring(Metadata.failureReason),\n      ActorEmail = tolower(InitiatedByEmail)\n  | summarize\n      Restrictions = countif(EventAction == \"account_restriction_detected\"),\n      FailedLogins = countif(EventAction == \"platform_login_failed\"),\n      VerificationRequests = countif(EventAction == \"identity_verification_required\"),\n      FailureReasons = make_set_if(FailureReason, isnotempty(FailureReason), 5),\n      SpikerzUsers = make_set_if(ActorEmail, isnotempty(ActorEmail), 5),\n      SourceIps = make_set_if(SourceIp, isnotempty(SourceIp), 5),\n      StartTime = min(EventTime),\n      EndTime = max(EventTime),\n      arg_max(EventTime, ActorEmail, SourceIp, Device, Location),\n      AssetUsername = take_anyif(AssetUsername, isnotempty(AssetUsername)),\n      AssetFullName = take_anyif(AssetFullName, isnotempty(AssetFullName)),\n      WorkspaceId = take_anyif(WorkspaceId, isnotempty(WorkspaceId)),\n      WorkspaceName = take_anyif(WorkspaceName, isnotempty(WorkspaceName))\n      by Platform, AccountId\n  | where Restrictions > 0 or VerificationRequests > 0 or FailedLogins >= MinFailedLogins);\nlet RejectedAccounts = Rejections | distinct AccountId;\nlet TakeoverHistory = Spikerz_Alerts_CL\n  | where TimeGenerated > ago(TakeoverLookback)\n  | where AlertType in (TakeoverAlertTypes)\n  | where AccountId in (RejectedAccounts)\n  | where coalesce(IsTest, false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | summarize\n      TakeoverAlerts = count(),\n      TakeoverTypes = make_set(AlertType, 10),\n      TakeoverAlertIds = make_set_if(AlertId, isnotempty(AlertId), 10)\n      by Platform, AccountId;\nRejections\n| join kind=leftouter TakeoverHistory on Platform, AccountId\n| extend TakeoverAlerts = coalesce(TakeoverAlerts, 0)\n| extend\n    Severity = case(TakeoverAlerts > 0, \"High\", Restrictions > 0, \"Medium\", \"Low\"),\n    AssetName = coalesce(AssetUsername, AccountId),\n    AssetKey = strcat(Platform, \":\", AccountId),\n    ActorUpnName = tostring(split(ActorEmail, \"@\")[0]),\n    ActorUpnSuffix = tostring(split(ActorEmail, \"@\")[1]),\n    Outcome = strcat_array(set_difference(pack_array(\n      iff(Restrictions > 0, \"restricted the account\", \"\"),\n      iff(VerificationRequests > 0, \"asked for identity verification\", \"\"),\n      iff(FailedLogins >= MinFailedLogins, strcat(\"rejected \", FailedLogins, \" logins\"), \"\")),\n      dynamic([\"\"])), \", \")\n| extend RejectionSummary = strcat(\n    Platform, \" \", Outcome, \" when Spikerz users signed in to the account \", AssetName, \" in Spikerz workspace \", WorkspaceName,\n    \" with credentials from the Spikerz vault, between \", format_datetime(StartTime, \"yyyy-MM-dd HH:mm\"), \" and \", format_datetime(EndTime, \"yyyy-MM-dd HH:mm\"), \" UTC.\",\n    iff(array_length(SpikerzUsers) > 0, strcat(\" Spikerz users: \", strcat_array(SpikerzUsers, \", \"), \".\"), \"\"),\n    iff(array_length(FailureReasons) > 0, strcat(\" Failure reasons: \", strcat_array(FailureReasons, \", \"), \".\"), \"\"),\n    iff(TakeoverAlerts > 0, strcat(\" The account also had these Spikerz takeover alerts in the last 24 hours: \", strcat_array(TakeoverTypes, \", \"), \".\"), \"\"))\n| project StartTime, EndTime, Severity, Platform, AccountId, AssetName, AssetFullName, AssetKey, WorkspaceId, WorkspaceName, Restrictions, FailedLogins, VerificationRequests, FailureReasons, SpikerzUsers, ActorEmail, ActorUpnName, ActorUpnSuffix, SourceIp, SourceIps, Device, Location, TakeoverAlerts, TakeoverTypes, TakeoverAlertIds, RejectionSummary\n",
+        "queryFrequency": "1h",
+        "triggerThreshold": 0,
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        }
+      }
+    }
+  ]
+}

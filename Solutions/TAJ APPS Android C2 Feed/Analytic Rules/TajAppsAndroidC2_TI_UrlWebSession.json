@@ -14,13 +14,8 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "description": "'Detects web requests to a URL or domain that the TAJ APPS Android C2 Feed lists as a live command-and-control (C2) server of Android malware. A URL indicator matches that URL only (and longer URLs under it), never the whole host; a domain indicator matches any URL on that domain. Only live C2 indicators of the TAJ APPS Android C2 Feed are used (threat intelligence source \"TAJ APPS Android C2 Feed\", active, not revoked, not expired); delivery sites and payload hashes have their own rules. Historical (dead) C2s are never used in this rule: their addresses are often reassigned. Severity follows the feed confidence: 80 or more High, 50 to 79 Medium, below 50 Low.\nThis rule uses [ASIM](https://aka.ms/AboutASIM) and supports any source that supports the ASIM Web Session schema (web proxies, secure web gateways, Azure Firewall application rules). Without ASIM, use the CommonSecurityLog rule of this solution.'\n",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
-        "status": "Available",
-        "triggerThreshold": 0,
         "triggerOperator": "gt",
+        "queryPeriod": "14d",
         "entityMappings": [
           {
             "fieldMappings": [
@@ -59,31 +54,36 @@
             "entityType": "Host"
           }
         ],
-        "queryFrequency": "1h",
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "{{SrcIpAddr}} sent web requests to {{Defanged}}, a live Android malware C2 in the TAJ APPS Android C2 Feed ({{Family}}). See the custom details for the sample SHA-256 and confidence.\n",
-          "alertDisplayNameFormat": "TajApps Android C2: {{SrcIpAddr}} requested {{Defanged}} ({{Family}})",
-          "alertSeverityColumnName": "AlertSeverity"
-        },
-        "customDetails": {
-          "FeedStixId": "StixId",
-          "SampleSHA256": "SampleSHA256",
-          "IndicatorSource": "Source",
-          "C2FirstSeen": "FirstSeen",
-          "C2Defanged": "Defanged",
-          "EventEndTime": "EventEndTime",
-          "MalwareFamily": "Family",
-          "EventStartTime": "EventStartTime",
-          "C2Confidence": "Confidence",
-          "RequestCount": "RequestCount"
-        },
-        "queryPeriod": "14d",
-        "name": "TAJ APPS Android C2 Feed - Web request to an Android malware C2 URL or domain (ASIM Web Session)",
+        "description": "'Detects web requests to a URL or domain that the TAJ APPS Android C2 Feed lists as a live command-and-control (C2) server of Android malware. A URL indicator matches that URL only (and longer URLs under it), never the whole host; a domain indicator matches any URL on that domain. Only live C2 indicators of the TAJ APPS Android C2 Feed are used (threat intelligence source \"TAJ APPS Android C2 Feed\", active, not revoked, not expired); delivery sites and payload hashes have their own rules. Historical (dead) C2s are never used in this rule: their addresses are often reassigned. Severity follows the feed confidence: 80 or more High, 50 to 79 Medium, below 50 Low.\nThis rule uses [ASIM](https://aka.ms/AboutASIM) and supports any source that supports the ASIM Web Session schema (web proxies, secure web gateways, Azure Firewall application rules). Without ASIM, use the CommonSecurityLog rule of this solution.'\n",
         "tactics": [
           "CommandAndControl"
         ],
+        "name": "TAJ APPS Android C2 Feed - Web request to an Android malware C2 URL or domain (ASIM Web Session)",
+        "customDetails": {
+          "SampleSHA256": "SampleSHA256",
+          "C2FirstSeen": "FirstSeen",
+          "FeedStixId": "StixId",
+          "MalwareFamily": "Family",
+          "EventEndTime": "EventEndTime",
+          "C2Confidence": "Confidence",
+          "C2Defanged": "Defanged",
+          "IndicatorSource": "Source",
+          "EventStartTime": "EventStartTime",
+          "RequestCount": "RequestCount"
+        },
+        "status": "Available",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{SrcIpAddr}} sent web requests to {{Defanged}}, a live Android malware C2 in the TAJ APPS Android C2 Feed ({{Family}}). See the custom details for the sample SHA-256 and confidence.\n",
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDisplayNameFormat": "TajApps Android C2: {{SrcIpAddr}} requested {{Defanged}} ({{Family}})"
+        },
+        "severity": "Medium",
         "query": "let dt_lookBack = 1h;\nlet TajC2 = ThreatIntelIndicators\n    | where TimeGenerated > ago(14d) and SourceSystem == \"TAJ APPS Android C2 Feed\"\n    | summarize arg_max(TimeGenerated, *) by Id\n    | where IsActive == true and IsDeleted != true and tobool(Data.revoked) != true and (isnull(ValidUntil) or ValidUntil > now())\n    | extend Labels = Data.labels\n    | where tostring(Labels) !has \"historical\"\n    | extend C2Ip = extract(@\"(?:ipv4-addr:value|dst_ref\\.value)\\s*=\\s*'([0-9.]+)'\", 1, Pattern),\n        C2Port = toint(extract(@\"dst_port\\s*=\\s*([0-9]+)\", 1, Pattern)),\n        C2Domain = tolower(extract(@\"domain-name:value\\s*=\\s*'([^']+)'\", 1, Pattern)),\n        C2Url = extract(@\"url:value\\s*=\\s*'([^']+)'\", 1, Pattern),\n        FileSHA256 = tolower(extract(@\"file:hashes\\.'?SHA-?256'?\\s*=\\s*'([0-9a-fA-F]{64})'\", 1, Pattern)),\n        LabelText = tostring(Labels)\n    | extend ContextLabels = extract_all(@'\"((?:country|brand):[^\"]+)\"', LabelText),\n        TargetCountries = extract_all(@'\"country:([A-Za-z][A-Za-z])\"', LabelText),\n        Brands = extract_all(@'\"brand:([^\"]+)\"', LabelText)\n    | extend ContextLabels = iff(isnull(ContextLabels), dynamic([]), ContextLabels),\n        TargetCountries = iff(isnull(TargetCountries), dynamic([]), TargetCountries),\n        Brands = iff(isnull(Brands), dynamic([]), Brands)\n    | extend IndicatorClass = case(set_has_element(Labels, \"delivery\"), \"delivery\", set_has_element(Labels, \"payload\") or isnotempty(FileSHA256), \"payload\", \"c2\"),\n        C2Value = coalesce(C2Url, C2Domain, iff(isnotempty(C2Ip) and isnotnull(C2Port), strcat(C2Ip, \":\", C2Port), C2Ip), FileSHA256),\n        Family = tostring(set_difference(Labels, dynamic([\"android\", \"c2\", \"delivery\", \"payload\", \"live\", \"historical\", \"publicly-known\", \"first-found\",  \"revived\", \"unconfirmed\", \"no-longer-live\", \"unattributed\"]), ContextLabels)[0]),\n        SampleSHA256 = iff(isnotempty(FileSHA256), FileSHA256, tolower(extract(@\"([0-9a-fA-F]{64})\", 1, tostring(Data.external_references)))),\n        StixId = tostring(Data.id), FirstFound = set_has_element(Labels, \"first-found\")\n    | where isnotempty(C2Value)\n    | extend Family = iff(isempty(Family), \"unattributed\", Family),\n        Defanged = replace_string(replace_string(C2Value, \".\", \"[.]\"), \"http\", \"hxxp\"),\n        Confidence = toint(Confidence), FirstSeen = Created, PublishedAt = Created, Source = \"Threat intelligence\"\n    | project StixId, IndicatorClass, C2Value, Defanged, C2Ip, C2Port, C2Domain, C2Url, FileSHA256, Family, Confidence, SampleSHA256, TargetCountries, Brands, FirstFound, FirstSeen, PublishedAt, ValidUntil, Source\n    | where IndicatorClass == \"c2\";\nlet TajWeb = TajC2\n    | where isnotempty(C2Url) or isnotempty(C2Domain)\n    | extend C2Host = iff(isnotempty(C2Domain), C2Domain, tolower(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, C2Url))),\n        C2UrlBare = tolower(replace_regex(C2Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\"));\nlet HostList = toscalar(TajWeb | summarize make_set(C2Host, 10000));\n_Im_WebSession(starttime = ago(dt_lookBack), url_has_any = HostList)\n| extend UrlHost = tolower(extract(@\"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/]*@)?([^/:?#]+)\", 1, Url)), UrlBare = tolower(replace_regex(Url, @\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", \"\"))\n| where UrlHost in (HostList)\n| join kind=inner TajWeb on $left.UrlHost == $right.C2Host\n// A URL indicator matches only that URL (and longer URLs under it); a domain indicator matches any URL on the domain.\n| where isempty(C2Url) or UrlBare startswith C2UrlBare\n| summarize EventStartTime = min(TimeGenerated), EventEndTime = max(TimeGenerated), RequestCount = count(), SampleUrl = take_any(Url) by SrcIpAddr, SrcHostname, C2Value, Defanged, C2Host, C2Url, Family, Confidence, SampleSHA256, StixId, Source, FirstSeen\n| extend AlertSeverity = case(Confidence >= 80, \"High\", Confidence >= 50, \"Medium\", \"Low\"), C2UrlEntity = iff(isnotempty(C2Url), C2Url, SampleUrl)\n| project EventStartTime, EventEndTime, RequestCount, SrcIpAddr, SrcHostname, C2Host, C2UrlEntity, C2Value, Defanged, Family, Confidence, SampleSHA256, StixId, Source, FirstSeen, AlertSeverity\n",
-        "severity": "Medium"
+        "queryFrequency": "1h",
+        "triggerThreshold": 0,
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        }
       }
     }
   ]
