@@ -14,22 +14,37 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerOperator": "gt",
-        "queryPeriod": "2d",
         "incidentConfiguration": {
           "createIncident": true,
           "groupingConfiguration": {
-            "lookbackDuration": "P1D",
+            "enabled": true,
             "reopenClosedIncident": false,
+            "lookbackDuration": "P1D",
             "matchingMethod": "Selected",
             "groupByCustomDetails": [
               "SpikerzWorkspaceId"
-            ],
-            "enabled": true
+            ]
           }
         },
+        "query": "let RunInterval = 1h;\nlet Silence = 4h;\nlet SchedulingSlack = 15m;\nlet MinHeartbeats = 3;\nlet Lookback = 2d;\nlet WorkspaceNames = union isfuzzy=true\n    (Spikerz_Alerts_CL\n      | where TimeGenerated > ago(Lookback)\n      | where coalesce(IsTest, false) == false\n      | project TimeGenerated, WorkspaceId, WorkspaceName),\n    (Spikerz_ActivityLogs_CL\n      | where TimeGenerated > ago(Lookback)\n      | where coalesce(column_ifexists(\"IsTest\", false), false) == false\n      | project TimeGenerated, WorkspaceId, WorkspaceName)\n  | where isnotempty(WorkspaceId) and isnotempty(WorkspaceName)\n  | where not(WorkspaceName startswith \"test_workspace\")\n  | summarize arg_max(TimeGenerated, WorkspaceName) by WorkspaceId\n  | project WorkspaceId, KnownName = WorkspaceName;\nSpikerz_Alerts_CL\n| where TimeGenerated > ago(Lookback)\n| where AlertType == \"testAlert\" and IsTest == true\n| where tostring(Metadata.kind) != \"test_button\"\n| where isnotempty(WorkspaceId)\n| summarize LastHeartbeat = max(TimeGenerated), Heartbeats = count() by WorkspaceId\n| where Heartbeats >= MinHeartbeats\n| where LastHeartbeat between (ago(Silence + RunInterval + SchedulingSlack) .. ago(Silence))\n| join kind=leftouter WorkspaceNames on WorkspaceId\n| extend\n    SpikerzWorkspace = coalesce(KnownName, WorkspaceId),\n    HoursSilent = toint((now() - LastHeartbeat) / 1h),\n    AppName = \"Spikerz\"\n| extend HealthSummary = strcat(\n    \"No Spikerz connection test record has arrived from Spikerz workspace \", SpikerzWorkspace, \" for \", HoursSilent, \" hours. The last one arrived at \",\n    format_datetime(LastHeartbeat, \"yyyy-MM-dd HH:mm\"), \" UTC. Check the Spikerz connector page in Microsoft Sentinel and the SIEM integration settings in Spikerz.\")\n| project LastHeartbeat, WorkspaceId, SpikerzWorkspace, Heartbeats, HoursSilent, AppName, HealthSummary\n",
+        "triggerThreshold": 0,
+        "customDetails": {
+          "Heartbeats": "Heartbeats",
+          "SpikerzWorkspace": "SpikerzWorkspace",
+          "LastHeartbeat": "LastHeartbeat",
+          "SpikerzWorkspaceId": "WorkspaceId",
+          "HoursSilent": "HoursSilent"
+        },
+        "description": "Identifies a Spikerz workspace whose hourly connection test record has not arrived for more than 4 hours, after at least 3 arrived in the last 2 days.\nSpikerz pushes its alerts and logs to Microsoft Sentinel, so if delivery stops because of an expired client secret, a changed data collection rule or an outage, the Spikerz tables go quiet and the silence looks like safety.\nThe rule fires once when the silence crosses 4 hours. Records sent by the Test SIEM alerts button do not count as connection tests, and Spikerz workspaces that never sent one are ignored.\n",
+        "status": "Available",
+        "triggerOperator": "gt",
+        "severity": "Medium",
+        "queryPeriod": "2d",
+        "queryFrequency": "1h",
+        "name": "Spikerz - Alert delivery to Microsoft Sentinel stopped",
         "entityMappings": [
           {
+            "entityType": "CloudApplication",
             "fieldMappings": [
               {
                 "identifier": "Name",
@@ -39,31 +54,16 @@
                 "identifier": "InstanceName",
                 "columnName": "SpikerzWorkspace"
               }
-            ],
-            "entityType": "CloudApplication"
+            ]
           }
         ],
-        "description": "Identifies a Spikerz workspace whose hourly connection test record has not arrived for more than 4 hours, after at least 3 arrived in the last 2 days.\nSpikerz pushes its alerts and logs to Microsoft Sentinel, so if delivery stops because of an expired client secret, a changed data collection rule or an outage, the Spikerz tables go quiet and the silence looks like safety.\nThe rule fires once when the silence crosses 4 hours. Records sent by the Test SIEM alerts button do not count as connection tests, and Spikerz workspaces that never sent one are ignored.\n",
         "tactics": [
           "DefenseEvasion"
         ],
-        "name": "Spikerz - Alert delivery to Microsoft Sentinel stopped",
-        "customDetails": {
-          "SpikerzWorkspaceId": "WorkspaceId",
-          "HoursSilent": "HoursSilent",
-          "Heartbeats": "Heartbeats",
-          "LastHeartbeat": "LastHeartbeat",
-          "SpikerzWorkspace": "SpikerzWorkspace"
-        },
-        "status": "Available",
         "alertDetailsOverride": {
-          "alertDescriptionFormat": "{{HealthSummary}}",
-          "alertDisplayNameFormat": "Spikerz - Alert delivery stopped for {{SpikerzWorkspace}}"
+          "alertDisplayNameFormat": "Spikerz - Alert delivery stopped for {{SpikerzWorkspace}}",
+          "alertDescriptionFormat": "{{HealthSummary}}"
         },
-        "severity": "Medium",
-        "query": "let RunInterval = 1h;\nlet Silence = 4h;\nlet SchedulingSlack = 15m;\nlet MinHeartbeats = 3;\nlet Lookback = 2d;\nlet WorkspaceNames = union isfuzzy=true\n    (Spikerz_Alerts_CL\n      | where TimeGenerated > ago(Lookback)\n      | where coalesce(IsTest, false) == false\n      | project TimeGenerated, WorkspaceId, WorkspaceName),\n    (Spikerz_ActivityLogs_CL\n      | where TimeGenerated > ago(Lookback)\n      | where coalesce(column_ifexists(\"IsTest\", false), false) == false\n      | project TimeGenerated, WorkspaceId, WorkspaceName)\n  | where isnotempty(WorkspaceId) and isnotempty(WorkspaceName)\n  | where not(WorkspaceName startswith \"test_workspace\")\n  | summarize arg_max(TimeGenerated, WorkspaceName) by WorkspaceId\n  | project WorkspaceId, KnownName = WorkspaceName;\nSpikerz_Alerts_CL\n| where TimeGenerated > ago(Lookback)\n| where AlertType == \"testAlert\" and IsTest == true\n| where tostring(Metadata.kind) != \"test_button\"\n| where isnotempty(WorkspaceId)\n| summarize LastHeartbeat = max(TimeGenerated), Heartbeats = count() by WorkspaceId\n| where Heartbeats >= MinHeartbeats\n| where LastHeartbeat between (ago(Silence + RunInterval + SchedulingSlack) .. ago(Silence))\n| join kind=leftouter WorkspaceNames on WorkspaceId\n| extend\n    SpikerzWorkspace = coalesce(KnownName, WorkspaceId),\n    HoursSilent = toint((now() - LastHeartbeat) / 1h),\n    AppName = \"Spikerz\"\n| extend HealthSummary = strcat(\n    \"No Spikerz connection test record has arrived from Spikerz workspace \", SpikerzWorkspace, \" for \", HoursSilent, \" hours. The last one arrived at \",\n    format_datetime(LastHeartbeat, \"yyyy-MM-dd HH:mm\"), \" UTC. Check the Spikerz connector page in Microsoft Sentinel and the SIEM integration settings in Spikerz.\")\n| project LastHeartbeat, WorkspaceId, SpikerzWorkspace, Heartbeats, HoursSilent, AppName, HealthSummary\n",
-        "queryFrequency": "1h",
-        "triggerThreshold": 0,
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         }

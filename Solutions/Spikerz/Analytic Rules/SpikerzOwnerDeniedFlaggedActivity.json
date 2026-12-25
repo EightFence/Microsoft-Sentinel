@@ -14,22 +14,42 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerOperator": "gt",
-        "queryPeriod": "1d",
         "incidentConfiguration": {
           "createIncident": true,
           "groupingConfiguration": {
-            "lookbackDuration": "PT6H",
+            "enabled": true,
             "reopenClosedIncident": false,
+            "lookbackDuration": "PT6H",
             "matchingMethod": "Selected",
             "groupByCustomDetails": [
               "AssetKey"
-            ],
-            "enabled": true
+            ]
           }
         },
+        "query": "let RunInterval = 10m;\nlet IngestionDelay = 30m;\nlet OriginalLookback = 1d;\nlet Denials = materialize(Spikerz_ActivityLogs_CL\n  | where TimeGenerated > ago(RunInterval + IngestionDelay)\n  | where ingestion_time() > ago(RunInterval)\n  | where EventAction == \"alert_denied_by_user\"\n  | where coalesce(column_ifexists(\"IsTest\", false), false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | extend\n      ResponseChannel = tostring(Metadata.source),\n      ResponderEmail = tolower(coalesce(InitiatedByEmail, tostring(Metadata.responderEmail))),\n      ResponderName = coalesce(InitiatedByName, tostring(Metadata.responderName)),\n      ResponderIp = SourceIp,\n      Originals = iff(array_length(Metadata.originalAlerts) > 0, Metadata.originalAlerts, dynamic([{}]))\n  | mv-expand Original = Originals\n  | extend OriginalAlertId = tostring(Original.id), DeniedTypeInEvent = tostring(Original.typeOrAction));\nlet DeniedIds = Denials\n  | where isnotempty(OriginalAlertId)\n  | distinct OriginalAlertId;\nlet OriginalAlerts = Spikerz_Alerts_CL\n  | where TimeGenerated > ago(OriginalLookback)\n  | where AlertId in (DeniedIds)\n  | where coalesce(IsTest, false) == false\n  | summarize arg_max(TimeGenerated, AlertType, Severity, Platform, AccountId, AssetUsername, EmployeeEmail, SourceIp, Device, Location) by AlertId\n  | project\n      OriginalAlertId = AlertId,\n      OriginalType = AlertType,\n      OriginalSeverity = Severity,\n      OriginalPlatform = Platform,\n      OriginalAccountId = AccountId,\n      OriginalAssetUsername = AssetUsername,\n      OriginalEmployeeEmail = EmployeeEmail,\n      OriginalSourceIp = SourceIp,\n      OriginalDevice = Device,\n      OriginalLocation = Location;\nDenials\n| join kind=leftouter OriginalAlerts on OriginalAlertId\n| extend DeniedType = coalesce(DeniedTypeInEvent, OriginalType)\n| summarize\n    DeniedTypes = make_set_if(DeniedType, isnotempty(DeniedType), 10),\n    OriginalAlertIds = make_set_if(OriginalAlertId, isnotempty(OriginalAlertId), 10),\n    DeniedDevices = make_set_if(OriginalDevice, isnotempty(OriginalDevice), 5),\n    DeniedLocations = make_set_if(OriginalLocation, isnotempty(OriginalLocation), 5),\n    DeniedIps = make_set_if(OriginalSourceIp, isnotempty(OriginalSourceIp), 5),\n    DeniedIp = take_anyif(OriginalSourceIp, isnotempty(OriginalSourceIp)),\n    HighSeverityDenied = countif(OriginalSeverity == \"High\"),\n    OriginalPlatform = take_anyif(OriginalPlatform, isnotempty(OriginalPlatform)),\n    OriginalAccountId = take_anyif(OriginalAccountId, isnotempty(OriginalAccountId)),\n    OriginalAssetUsername = take_anyif(OriginalAssetUsername, isnotempty(OriginalAssetUsername)),\n    OriginalEmployeeEmail = take_anyif(OriginalEmployeeEmail, isnotempty(OriginalEmployeeEmail)),\n    arg_max(TimeGenerated, EventTime, Platform, AccountId, AssetUsername, AssetFullName, WorkspaceName, EmployeeEmail, ResponderEmail, ResponderName, ResponderIp, ResponseChannel)\n    by EventId\n| extend\n    Platform = coalesce(Platform, OriginalPlatform),\n    AccountId = coalesce(AccountId, OriginalAccountId),\n    AssetUsername = coalesce(AssetUsername, OriginalAssetUsername),\n    EmployeeEmail = tolower(coalesce(EmployeeEmail, OriginalEmployeeEmail))\n| extend\n    AssetName = coalesce(AssetUsername, AccountId),\n    AssetKey = iff(isnotempty(AccountId), strcat(Platform, \":\", AccountId), strcat(\"event:\", EventId)),\n    ResponderUpnName = tostring(split(ResponderEmail, \"@\")[0]),\n    ResponderUpnSuffix = tostring(split(ResponderEmail, \"@\")[1]),\n    EmployeeUpnName = tostring(split(EmployeeEmail, \"@\")[0]),\n    EmployeeUpnSuffix = tostring(split(EmployeeEmail, \"@\")[1]),\n    Severity = iff(HighSeverityDenied > 0, \"High\", \"Medium\")\n| extend Target = iff(isnotempty(AssetName), strcat(Platform, \" account \", AssetName), strcat(\"Spikerz workspace \", WorkspaceName))\n| extend DenialSummary = strcat(\n    coalesce(ResponderName, ResponderEmail, \"The account owner\"), \" told Spikerz that activity on the \", Target, \" was not theirs.\",\n    iff(array_length(DeniedTypes) > 0, strcat(\" Denied alert types: \", strcat_array(DeniedTypes, \", \"), \".\"), \"\"),\n    iff(array_length(DeniedDevices) > 0, strcat(\" Devices in the denied alerts: \", strcat_array(DeniedDevices, \", \"), \".\"), \"\"),\n    iff(array_length(DeniedLocations) > 0, strcat(\" Locations in the denied alerts: \", strcat_array(DeniedLocations, \", \"), \".\"), \"\"),\n    iff(array_length(DeniedIps) > 0, strcat(\" Source IP addresses in the denied alerts: \", strcat_array(DeniedIps, \", \"), \".\"), \"\"),\n    iff(isnotempty(ResponseChannel), strcat(\" Answered through: \", ResponseChannel, \".\"), \"\"))\n| project TimeGenerated, EventTime, EventId, Severity, Platform, AccountId, AssetName, AssetFullName, AssetKey, WorkspaceName, ResponderEmail, ResponderUpnName, ResponderUpnSuffix, ResponderName, ResponderIp, ResponseChannel, EmployeeEmail, EmployeeUpnName, EmployeeUpnSuffix, DeniedIp, DeniedIps, DeniedTypes, OriginalAlertIds, DeniedDevices, DeniedLocations, Target, DenialSummary\n",
+        "triggerThreshold": 0,
+        "customDetails": {
+          "DeniedDevices": "DeniedDevices",
+          "DeniedLocations": "DeniedLocations",
+          "ResponderIp": "ResponderIp",
+          "ResponseChannel": "ResponseChannel",
+          "SpikerzEventId": "EventId",
+          "SpikerzWorkspace": "WorkspaceName",
+          "AssetKey": "AssetKey",
+          "DeniedIps": "DeniedIps",
+          "OriginalAlertIds": "OriginalAlertIds",
+          "DeniedTypes": "DeniedTypes"
+        },
+        "description": "Identifies cases where the owner of a protected social media account told Spikerz that flagged activity, such as a new login or a change to a recovery email, phone number or two-factor method, was not theirs.\nThe denial is joined to the original Spikerz alerts from the last 24 hours to show the device, location and source IP address the owner rejected.\nThe alert is high severity when a denied alert was high severity, and medium otherwise. The source IP address of the denied alert is mapped as an entity, while the responder's own IP address is kept only as a custom detail because it belongs to the owner, not to the attacker.\n",
+        "status": "Available",
+        "triggerOperator": "gt",
+        "severity": "Medium",
+        "queryPeriod": "1d",
+        "queryFrequency": "10m",
+        "name": "Spikerz - Account owner denied activity flagged by Spikerz",
         "entityMappings": [
           {
+            "entityType": "Account",
             "fieldMappings": [
               {
                 "identifier": "Name",
@@ -43,10 +63,10 @@
                 "identifier": "CloudAppAccountId",
                 "columnName": "AccountId"
               }
-            ],
-            "entityType": "Account"
+            ]
           },
           {
+            "entityType": "Account",
             "fieldMappings": [
               {
                 "identifier": "FullName",
@@ -60,10 +80,10 @@
                 "identifier": "UPNSuffix",
                 "columnName": "ResponderUpnSuffix"
               }
-            ],
-            "entityType": "Account"
+            ]
           },
           {
+            "entityType": "Account",
             "fieldMappings": [
               {
                 "identifier": "FullName",
@@ -77,57 +97,37 @@
                 "identifier": "UPNSuffix",
                 "columnName": "EmployeeUpnSuffix"
               }
-            ],
-            "entityType": "Account"
+            ]
           },
           {
+            "entityType": "CloudApplication",
             "fieldMappings": [
               {
                 "identifier": "Name",
                 "columnName": "Platform"
               }
-            ],
-            "entityType": "CloudApplication"
+            ]
           },
           {
+            "entityType": "IP",
             "fieldMappings": [
               {
                 "identifier": "Address",
                 "columnName": "DeniedIp"
               }
-            ],
-            "entityType": "IP"
+            ]
           }
         ],
-        "description": "Identifies cases where the owner of a protected social media account told Spikerz that flagged activity, such as a new login or a change to a recovery email, phone number or two-factor method, was not theirs.\nThe denial is joined to the original Spikerz alerts from the last 24 hours to show the device, location and source IP address the owner rejected.\nThe alert is high severity when a denied alert was high severity, and medium otherwise. The source IP address of the denied alert is mapped as an entity, while the responder's own IP address is kept only as a custom detail because it belongs to the owner, not to the attacker.\n",
         "tactics": [
           "InitialAccess",
           "Persistence",
           "CredentialAccess"
         ],
-        "name": "Spikerz - Account owner denied activity flagged by Spikerz",
-        "customDetails": {
-          "AssetKey": "AssetKey",
-          "OriginalAlertIds": "OriginalAlertIds",
-          "DeniedTypes": "DeniedTypes",
-          "ResponseChannel": "ResponseChannel",
-          "DeniedIps": "DeniedIps",
-          "ResponderIp": "ResponderIp",
-          "DeniedDevices": "DeniedDevices",
-          "DeniedLocations": "DeniedLocations",
-          "SpikerzEventId": "EventId",
-          "SpikerzWorkspace": "WorkspaceName"
-        },
-        "status": "Available",
         "alertDetailsOverride": {
           "alertDescriptionFormat": "{{DenialSummary}}",
           "alertSeverityColumnName": "Severity",
           "alertDisplayNameFormat": "Spikerz - Owner denied flagged activity on {{Target}}"
         },
-        "severity": "Medium",
-        "query": "let RunInterval = 10m;\nlet IngestionDelay = 30m;\nlet OriginalLookback = 1d;\nlet Denials = materialize(Spikerz_ActivityLogs_CL\n  | where TimeGenerated > ago(RunInterval + IngestionDelay)\n  | where ingestion_time() > ago(RunInterval)\n  | where EventAction == \"alert_denied_by_user\"\n  | where coalesce(column_ifexists(\"IsTest\", false), false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | extend\n      ResponseChannel = tostring(Metadata.source),\n      ResponderEmail = tolower(coalesce(InitiatedByEmail, tostring(Metadata.responderEmail))),\n      ResponderName = coalesce(InitiatedByName, tostring(Metadata.responderName)),\n      ResponderIp = SourceIp,\n      Originals = iff(array_length(Metadata.originalAlerts) > 0, Metadata.originalAlerts, dynamic([{}]))\n  | mv-expand Original = Originals\n  | extend OriginalAlertId = tostring(Original.id), DeniedTypeInEvent = tostring(Original.typeOrAction));\nlet DeniedIds = Denials\n  | where isnotempty(OriginalAlertId)\n  | distinct OriginalAlertId;\nlet OriginalAlerts = Spikerz_Alerts_CL\n  | where TimeGenerated > ago(OriginalLookback)\n  | where AlertId in (DeniedIds)\n  | where coalesce(IsTest, false) == false\n  | summarize arg_max(TimeGenerated, AlertType, Severity, Platform, AccountId, AssetUsername, EmployeeEmail, SourceIp, Device, Location) by AlertId\n  | project\n      OriginalAlertId = AlertId,\n      OriginalType = AlertType,\n      OriginalSeverity = Severity,\n      OriginalPlatform = Platform,\n      OriginalAccountId = AccountId,\n      OriginalAssetUsername = AssetUsername,\n      OriginalEmployeeEmail = EmployeeEmail,\n      OriginalSourceIp = SourceIp,\n      OriginalDevice = Device,\n      OriginalLocation = Location;\nDenials\n| join kind=leftouter OriginalAlerts on OriginalAlertId\n| extend DeniedType = coalesce(DeniedTypeInEvent, OriginalType)\n| summarize\n    DeniedTypes = make_set_if(DeniedType, isnotempty(DeniedType), 10),\n    OriginalAlertIds = make_set_if(OriginalAlertId, isnotempty(OriginalAlertId), 10),\n    DeniedDevices = make_set_if(OriginalDevice, isnotempty(OriginalDevice), 5),\n    DeniedLocations = make_set_if(OriginalLocation, isnotempty(OriginalLocation), 5),\n    DeniedIps = make_set_if(OriginalSourceIp, isnotempty(OriginalSourceIp), 5),\n    DeniedIp = take_anyif(OriginalSourceIp, isnotempty(OriginalSourceIp)),\n    HighSeverityDenied = countif(OriginalSeverity == \"High\"),\n    OriginalPlatform = take_anyif(OriginalPlatform, isnotempty(OriginalPlatform)),\n    OriginalAccountId = take_anyif(OriginalAccountId, isnotempty(OriginalAccountId)),\n    OriginalAssetUsername = take_anyif(OriginalAssetUsername, isnotempty(OriginalAssetUsername)),\n    OriginalEmployeeEmail = take_anyif(OriginalEmployeeEmail, isnotempty(OriginalEmployeeEmail)),\n    arg_max(TimeGenerated, EventTime, Platform, AccountId, AssetUsername, AssetFullName, WorkspaceName, EmployeeEmail, ResponderEmail, ResponderName, ResponderIp, ResponseChannel)\n    by EventId\n| extend\n    Platform = coalesce(Platform, OriginalPlatform),\n    AccountId = coalesce(AccountId, OriginalAccountId),\n    AssetUsername = coalesce(AssetUsername, OriginalAssetUsername),\n    EmployeeEmail = tolower(coalesce(EmployeeEmail, OriginalEmployeeEmail))\n| extend\n    AssetName = coalesce(AssetUsername, AccountId),\n    AssetKey = iff(isnotempty(AccountId), strcat(Platform, \":\", AccountId), strcat(\"event:\", EventId)),\n    ResponderUpnName = tostring(split(ResponderEmail, \"@\")[0]),\n    ResponderUpnSuffix = tostring(split(ResponderEmail, \"@\")[1]),\n    EmployeeUpnName = tostring(split(EmployeeEmail, \"@\")[0]),\n    EmployeeUpnSuffix = tostring(split(EmployeeEmail, \"@\")[1]),\n    Severity = iff(HighSeverityDenied > 0, \"High\", \"Medium\")\n| extend Target = iff(isnotempty(AssetName), strcat(Platform, \" account \", AssetName), strcat(\"Spikerz workspace \", WorkspaceName))\n| extend DenialSummary = strcat(\n    coalesce(ResponderName, ResponderEmail, \"The account owner\"), \" told Spikerz that activity on the \", Target, \" was not theirs.\",\n    iff(array_length(DeniedTypes) > 0, strcat(\" Denied alert types: \", strcat_array(DeniedTypes, \", \"), \".\"), \"\"),\n    iff(array_length(DeniedDevices) > 0, strcat(\" Devices in the denied alerts: \", strcat_array(DeniedDevices, \", \"), \".\"), \"\"),\n    iff(array_length(DeniedLocations) > 0, strcat(\" Locations in the denied alerts: \", strcat_array(DeniedLocations, \", \"), \".\"), \"\"),\n    iff(array_length(DeniedIps) > 0, strcat(\" Source IP addresses in the denied alerts: \", strcat_array(DeniedIps, \", \"), \".\"), \"\"),\n    iff(isnotempty(ResponseChannel), strcat(\" Answered through: \", ResponseChannel, \".\"), \"\"))\n| project TimeGenerated, EventTime, EventId, Severity, Platform, AccountId, AssetName, AssetFullName, AssetKey, WorkspaceName, ResponderEmail, ResponderUpnName, ResponderUpnSuffix, ResponderName, ResponderIp, ResponseChannel, EmployeeEmail, EmployeeUpnName, EmployeeUpnSuffix, DeniedIp, DeniedIps, DeniedTypes, OriginalAlertIds, DeniedDevices, DeniedLocations, Target, DenialSummary\n",
-        "queryFrequency": "10m",
-        "triggerThreshold": 0,
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         }

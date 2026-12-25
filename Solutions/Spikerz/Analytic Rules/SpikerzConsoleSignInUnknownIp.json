@@ -14,22 +14,41 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerOperator": "gt",
-        "queryPeriod": "14d",
         "incidentConfiguration": {
           "createIncident": true,
           "groupingConfiguration": {
-            "lookbackDuration": "P1D",
-            "reopenClosedIncident": false,
-            "matchingMethod": "Selected",
+            "enabled": true,
             "groupByEntities": [
               "Account"
             ],
-            "enabled": true
+            "reopenClosedIncident": false,
+            "lookbackDuration": "P1D",
+            "matchingMethod": "Selected"
           }
         },
+        "query": "let RunInterval = 1h;\nlet IngestionDelay = 1h;\nlet KnownIpLookback = 14d;\nlet SignIns = materialize(Spikerz_AuditLogs_CL\n  | where TimeGenerated > ago(RunInterval + IngestionDelay)\n  | where ingestion_time() > ago(RunInterval)\n  | where EventAction == \"user_logged_in\"\n  | where coalesce(IsTest, false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | where isempty(ActingAdminEmail)\n  | where isnotempty(InitiatedByEmail) and isnotempty(SourceIp)\n  | extend\n      ActorEmail = tolower(InitiatedByEmail),\n      EventTime = coalesce(EventTime, TimeGenerated),\n      Method = tolower(tostring(Metadata.method)));\nlet Actors = SignIns | distinct ActorEmail;\nlet EntraSignIns = materialize(SigninLogs\n  | where TimeGenerated > ago(KnownIpLookback)\n  | where UserPrincipalName in~ (Actors)\n  | where ResultType == \"0\"\n  | project Upn = tolower(UserPrincipalName), UserId, IPAddress);\nlet KnownUsers = EntraSignIns\n  | summarize EntraIpCount = dcount(IPAddress), UserId = take_any(UserId) by Upn;\nlet KnownIps = EntraSignIns\n  | distinct Upn, IPAddress;\nSignIns\n| join kind=inner KnownUsers on $left.ActorEmail == $right.Upn\n| join kind=leftanti KnownIps on $left.ActorEmail == $right.Upn, $left.SourceIp == $right.IPAddress\n| summarize\n    SignInCount = count(),\n    NonSsoSignIns = countif(Method != \"sso\"),\n    Methods = make_set_if(Method, isnotempty(Method), 5),\n    StartTime = min(EventTime),\n    EndTime = max(EventTime),\n    arg_max(EventTime, Device, Location),\n    ActorName = take_anyif(InitiatedByName, isnotempty(InitiatedByName)),\n    WorkspaceId = take_anyif(WorkspaceId, isnotempty(WorkspaceId)),\n    WorkspaceName = take_anyif(WorkspaceName, isnotempty(WorkspaceName))\n    by ActorEmail, SourceIp, UserId, EntraIpCount\n| extend\n    Severity = iff(NonSsoSignIns > 0, \"Medium\", \"Low\"),\n    AppName = \"Spikerz\",\n    ActorUpnName = tostring(split(ActorEmail, \"@\")[0]),\n    ActorUpnSuffix = tostring(split(ActorEmail, \"@\")[1])\n| extend SignInSummary = strcat(\n    coalesce(ActorName, ActorEmail), \" (\", ActorEmail, \") signed in to the Spikerz console \", SignInCount, \" time(s) from \", SourceIp,\n    iff(isnotempty(Location), strcat(\" (\", Location, \")\"), \"\"),\n    \", an IP address not seen in this user's successful Microsoft Entra ID sign-ins in the last 14 days.\",\n    iff(array_length(Methods) > 0, strcat(\" Sign-in methods: \", strcat_array(Methods, \", \"), \".\"), \"\"),\n    \" The user signed in to Microsoft Entra ID from \", EntraIpCount, \" other IP address(es) in that period.\")\n| project StartTime, EndTime, Severity, ActorEmail, ActorUpnName, ActorUpnSuffix, ActorName, UserId, SourceIp, Device, Location, SignInCount, Methods, EntraIpCount, WorkspaceId, WorkspaceName, AppName, SignInSummary\n",
+        "triggerThreshold": 0,
+        "customDetails": {
+          "EntraIpCount": "EntraIpCount",
+          "LastSignIn": "EndTime",
+          "Device": "Device",
+          "SignIns": "SignInCount",
+          "SpikerzWorkspace": "WorkspaceName",
+          "FirstSignIn": "StartTime",
+          "SpikerzWorkspaceId": "WorkspaceId",
+          "SignInMethods": "Methods",
+          "Location": "Location"
+        },
+        "description": "Identifies sign-ins to the Spikerz console from an IP address that the same user has not used for a successful Microsoft Entra ID sign-in in the last 14 days.\nA Spikerz account gives access to the credential vault and the protected social media accounts, so a sign-in from an unfamiliar network can mean stolen Spikerz credentials.\nThe match is on the user principal name, so it works when UPNs and email addresses are the same, and users with no Microsoft Entra ID sign-ins in the period are ignored.\nThe alert is medium severity when the user signed in without SSO, and low otherwise. Sign-ins by Spikerz staff are left out because the Spikerz - Spikerz staff accessed the workspace rule covers them.\n",
+        "status": "Available",
+        "triggerOperator": "gt",
+        "severity": "Medium",
+        "queryPeriod": "14d",
+        "queryFrequency": "1h",
+        "name": "Spikerz - Console sign-in from an IP address unknown to Microsoft Entra ID",
         "entityMappings": [
           {
+            "entityType": "Account",
             "fieldMappings": [
               {
                 "identifier": "Name",
@@ -43,19 +62,19 @@
                 "identifier": "AadUserId",
                 "columnName": "UserId"
               }
-            ],
-            "entityType": "Account"
+            ]
           },
           {
+            "entityType": "IP",
             "fieldMappings": [
               {
                 "identifier": "Address",
                 "columnName": "SourceIp"
               }
-            ],
-            "entityType": "IP"
+            ]
           },
           {
+            "entityType": "CloudApplication",
             "fieldMappings": [
               {
                 "identifier": "Name",
@@ -65,36 +84,17 @@
                 "identifier": "InstanceName",
                 "columnName": "WorkspaceName"
               }
-            ],
-            "entityType": "CloudApplication"
+            ]
           }
         ],
-        "description": "Identifies sign-ins to the Spikerz console from an IP address that the same user has not used for a successful Microsoft Entra ID sign-in in the last 14 days.\nA Spikerz account gives access to the credential vault and the protected social media accounts, so a sign-in from an unfamiliar network can mean stolen Spikerz credentials.\nThe match is on the user principal name, so it works when UPNs and email addresses are the same, and users with no Microsoft Entra ID sign-ins in the period are ignored.\nThe alert is medium severity when the user signed in without SSO, and low otherwise. Sign-ins by Spikerz staff are left out because the Spikerz - Spikerz staff accessed the workspace rule covers them.\n",
         "tactics": [
           "InitialAccess"
         ],
-        "name": "Spikerz - Console sign-in from an IP address unknown to Microsoft Entra ID",
-        "customDetails": {
-          "SignIns": "SignInCount",
-          "SpikerzWorkspaceId": "WorkspaceId",
-          "Location": "Location",
-          "Device": "Device",
-          "LastSignIn": "EndTime",
-          "FirstSignIn": "StartTime",
-          "SignInMethods": "Methods",
-          "SpikerzWorkspace": "WorkspaceName",
-          "EntraIpCount": "EntraIpCount"
-        },
-        "status": "Available",
         "alertDetailsOverride": {
           "alertDescriptionFormat": "{{SignInSummary}}",
           "alertSeverityColumnName": "Severity",
           "alertDisplayNameFormat": "Spikerz - {{ActorEmail}} signed in to Spikerz from {{SourceIp}}, an IP address unknown to Microsoft Entra ID"
         },
-        "severity": "Medium",
-        "query": "let RunInterval = 1h;\nlet IngestionDelay = 1h;\nlet KnownIpLookback = 14d;\nlet SignIns = materialize(Spikerz_AuditLogs_CL\n  | where TimeGenerated > ago(RunInterval + IngestionDelay)\n  | where ingestion_time() > ago(RunInterval)\n  | where EventAction == \"user_logged_in\"\n  | where coalesce(IsTest, false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | where isempty(ActingAdminEmail)\n  | where isnotempty(InitiatedByEmail) and isnotempty(SourceIp)\n  | extend\n      ActorEmail = tolower(InitiatedByEmail),\n      EventTime = coalesce(EventTime, TimeGenerated),\n      Method = tolower(tostring(Metadata.method)));\nlet Actors = SignIns | distinct ActorEmail;\nlet EntraSignIns = materialize(SigninLogs\n  | where TimeGenerated > ago(KnownIpLookback)\n  | where UserPrincipalName in~ (Actors)\n  | where ResultType == \"0\"\n  | project Upn = tolower(UserPrincipalName), UserId, IPAddress);\nlet KnownUsers = EntraSignIns\n  | summarize EntraIpCount = dcount(IPAddress), UserId = take_any(UserId) by Upn;\nlet KnownIps = EntraSignIns\n  | distinct Upn, IPAddress;\nSignIns\n| join kind=inner KnownUsers on $left.ActorEmail == $right.Upn\n| join kind=leftanti KnownIps on $left.ActorEmail == $right.Upn, $left.SourceIp == $right.IPAddress\n| summarize\n    SignInCount = count(),\n    NonSsoSignIns = countif(Method != \"sso\"),\n    Methods = make_set_if(Method, isnotempty(Method), 5),\n    StartTime = min(EventTime),\n    EndTime = max(EventTime),\n    arg_max(EventTime, Device, Location),\n    ActorName = take_anyif(InitiatedByName, isnotempty(InitiatedByName)),\n    WorkspaceId = take_anyif(WorkspaceId, isnotempty(WorkspaceId)),\n    WorkspaceName = take_anyif(WorkspaceName, isnotempty(WorkspaceName))\n    by ActorEmail, SourceIp, UserId, EntraIpCount\n| extend\n    Severity = iff(NonSsoSignIns > 0, \"Medium\", \"Low\"),\n    AppName = \"Spikerz\",\n    ActorUpnName = tostring(split(ActorEmail, \"@\")[0]),\n    ActorUpnSuffix = tostring(split(ActorEmail, \"@\")[1])\n| extend SignInSummary = strcat(\n    coalesce(ActorName, ActorEmail), \" (\", ActorEmail, \") signed in to the Spikerz console \", SignInCount, \" time(s) from \", SourceIp,\n    iff(isnotempty(Location), strcat(\" (\", Location, \")\"), \"\"),\n    \", an IP address not seen in this user's successful Microsoft Entra ID sign-ins in the last 14 days.\",\n    iff(array_length(Methods) > 0, strcat(\" Sign-in methods: \", strcat_array(Methods, \", \"), \".\"), \"\"),\n    \" The user signed in to Microsoft Entra ID from \", EntraIpCount, \" other IP address(es) in that period.\")\n| project StartTime, EndTime, Severity, ActorEmail, ActorUpnName, ActorUpnSuffix, ActorName, UserId, SourceIp, Device, Location, SignInCount, Methods, EntraIpCount, WorkspaceId, WorkspaceName, AppName, SignInSummary\n",
-        "queryFrequency": "1h",
-        "triggerThreshold": 0,
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         }

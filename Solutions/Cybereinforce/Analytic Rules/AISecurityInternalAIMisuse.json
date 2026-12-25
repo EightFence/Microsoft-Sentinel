@@ -1,0 +1,71 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/7d3a2bcd-cfb0-417d-9312-56b8085cb365')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/7d3a2bcd-cfb0-417d-9312-56b8085cb365')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "query": "CybereinforceCTE_CL\n| where Product == \"AgenticSecurity\"\n| where EventType == \"cas.incident.internal_ai_misuse\"\n| extend d = parse_json(Details)\n| extend\n    IncidentId = tostring(d.incidentId),\n    Title = tostring(d['title']),\n    HostName = iff(isnotempty(tostring(d.hostname)), tostring(d.hostname), tostring(d.deviceId)),\n    DeviceId = tostring(d.deviceId),\n    AccountName = extract(@\"([^\\\\]+)$\", 1, tostring(d.user)),\n    AccountDomain = extract(@\"^([^\\\\]+)\\\\\", 1, tostring(d.user)),\n    DetectionSeverity = tostring(d.severity),\n    Score = toint(d.score),\n    Pace = tostring(d.pace),\n    DecoyUsed = tobool(d.decoyUsed),\n    CanaryFollowed = tobool(d.canaryFollowed),\n    OriginReason = tostring(d.originReason),\n    ProcessChain = tostring(d.processChain),\n    Techniques = tostring(strcat_array(todynamic(d.techniques), \", \")),\n    ResponseTaken = tostring(d.response),\n    Summary = tostring(d.summary)\n| extend AlertSeverity = case(DetectionSeverity == \"critical\", \"High\", DetectionSeverity == \"high\", \"High\", DetectionSeverity == \"medium\", \"Medium\", \"Low\")\n| project TimeGenerated, TenantId, IncidentId, Title, HostName, DeviceId, AccountName, AccountDomain, DetectionSeverity, AlertSeverity, Score, Pace, DecoyUsed, CanaryFollowed, OriginReason, ProcessChain, Techniques, ResponseTaken, Summary, Severity, Category, Source\n",
+        "triggerThreshold": 0,
+        "customDetails": {
+          "CanaryFollowed": "CanaryFollowed",
+          "Score": "Score",
+          "Pace": "Pace",
+          "Response": "ResponseTaken",
+          "IncidentId": "IncidentId",
+          "DecoyUsed": "DecoyUsed",
+          "DetectionSeverity": "DetectionSeverity"
+        },
+        "description": "Cybereinforce AI Security detected an AI tool on an endpoint (a coding agent, an MCP-enabled assistant, a local LLM runner) running an attack sequence - used that way, or steered by indirect prompt injection in content it read. The incident severity follows the detection severity (a critical detection raises a High incident). Review what the agent read just before the first command, the AI tools and MCP servers on the device, and rotate the keys those tools can reach.\n",
+        "triggerOperator": "gt",
+        "severity": "Medium",
+        "queryPeriod": "5m",
+        "queryFrequency": "5m",
+        "name": "CTE - AI Security - Internal AI misuse",
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "HostName"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AccountName"
+              },
+              {
+                "identifier": "NTDomain",
+                "columnName": "AccountDomain"
+              }
+            ]
+          }
+        ],
+        "tactics": [
+          "Execution",
+          "Discovery",
+          "CredentialAccess"
+        ],
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "Cybereinforce AI Security detected internal AI misuse. Why internal: {{OriginReason}} Process chain: {{ProcessChain}}. {{Summary}}",
+          "alertSeverityColumnName": "AlertSeverity",
+          "alertDisplayNameFormat": "{{Title}}"
+        }
+      }
+    }
+  ]
+}
