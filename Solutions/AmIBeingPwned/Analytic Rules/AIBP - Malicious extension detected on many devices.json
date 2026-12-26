@@ -14,36 +14,45 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "description": "Identifies malicious or unanalyzable browser extensions reported on at least 10 distinct devices in an alert. Adjust DeviceThreshold to suit the size of your fleet.",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
+        "queryPeriod": "1d",
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDynamicProperties": [
+            {
+              "alertProperty": "AlertLink",
+              "value": "DashboardUrl"
+            }
+          ],
+          "alertDisplayNameFormat": "AIBP - {{MalwareName}} detected on {{AffectedMachines}} devices",
+          "alertDescriptionFormat": "Am I Being Pwned detected the browser extension {{MalwareName}} ({{ExtensionId}}) on {{AffectedMachines}} devices. See custom details for the risk rating and the installation count across inventory sources."
         },
+        "suppressionEnabled": false,
+        "query": "let DeviceThreshold = 10;\n// Alerts carry the full distinct machine count. The affected array lists at most 50.\nlet Reasons = AIBPEvents_CL\n| where EventType == \"threat.detected\" and isnotempty(ThreatId)\n| summarize arg_max(TimeGenerated, Data) by ThreatId\n| project ThreatId, FlaggedReason = iif(array_length(Data.threats) > 0, tostring(Data.threats[0].flaggedReason), \"\");\nAIBPEvents_CL\n| where ingestion_time() > ago(1h)\n| where EventType == \"alert.raised\" and IssueKind in (\"malicious\", \"unanalyzable\")\n| where isnotnull(AffectedMachines) and AffectedMachines >= DeviceThreshold\n| summarize arg_max(TimeGenerated, *) by ThreatId\n| join kind=leftouter Reasons on ThreatId\n| extend MalwareName = iif(isnotempty(ExtensionName), ExtensionName, ExtensionId)\n| extend Host1 = iif(array_length(Affected) > 0, tostring(Affected[0].machineName), \"\"), Host2 = iif(array_length(Affected) > 1, tostring(Affected[1].machineName), \"\")\n| extend User1 = iif(array_length(Affected) > 0, tostring(Affected[0].userEmail), \"\"), User2 = iif(array_length(Affected) > 1, tostring(Affected[1].userEmail), \"\")\n| project TimeGenerated, EventId, ThreatId, ExtensionId, ExtensionName, MalwareName, Severity, InstallCount, AffectedMachines, FlaggedReason, DashboardUrl, Host1, Host2, User1, User2",
+        "name": "AIBP - Malicious extension detected on many devices",
+        "triggerThreshold": 0,
+        "description": "Identifies malicious or unanalyzable browser extensions reported on at least 10 distinct devices in an alert. Adjust DeviceThreshold to suit the size of your fleet.",
         "incidentConfiguration": {
-          "createIncident": true,
           "groupingConfiguration": {
-            "enabled": true,
+            "matchingMethod": "AllEntities",
             "reopenClosedIncident": false,
             "lookbackDuration": "1d",
-            "matchingMethod": "AllEntities"
-          }
+            "enabled": true
+          },
+          "createIncident": true
         },
-        "query": "let DeviceThreshold = 10;\n// Alerts carry the full distinct machine count. The affected array lists at most 50.\nlet Reasons = AIBPEvents_CL\n| where EventType == \"threat.detected\" and isnotempty(ThreatId)\n| summarize arg_max(TimeGenerated, Data) by ThreatId\n| project ThreatId, FlaggedReason = iif(array_length(Data.threats) > 0, tostring(Data.threats[0].flaggedReason), \"\");\nAIBPEvents_CL\n| where ingestion_time() > ago(1h)\n| where EventType == \"alert.raised\" and IssueKind in (\"malicious\", \"unanalyzable\")\n| where isnotnull(AffectedMachines) and AffectedMachines >= DeviceThreshold\n| summarize arg_max(TimeGenerated, *) by ThreatId\n| join kind=leftouter Reasons on ThreatId\n| extend MalwareName = iif(isnotempty(ExtensionName), ExtensionName, ExtensionId)\n| extend Host1 = iif(array_length(Affected) > 0, tostring(Affected[0].machineName), \"\"), Host2 = iif(array_length(Affected) > 1, tostring(Affected[1].machineName), \"\")\n| extend User1 = iif(array_length(Affected) > 0, tostring(Affected[0].userEmail), \"\"), User2 = iif(array_length(Affected) > 1, tostring(Affected[1].userEmail), \"\")\n| project TimeGenerated, EventId, ThreatId, ExtensionId, ExtensionName, MalwareName, Severity, InstallCount, AffectedMachines, FlaggedReason, DashboardUrl, Host1, Host2, User1, User2",
-        "triggerThreshold": 0,
+        "suppressionDuration": "5h",
         "customDetails": {
-          "ThreatId": "ThreatId",
-          "RiskRating": "Severity",
-          "FlaggedReason": "FlaggedReason",
           "InstallCount": "InstallCount",
           "ExtensionId": "ExtensionId",
-          "AffectedMachines": "AffectedMachines"
+          "AffectedMachines": "AffectedMachines",
+          "ThreatId": "ThreatId",
+          "RiskRating": "Severity",
+          "FlaggedReason": "FlaggedReason"
         },
-        "status": "Available",
-        "triggerOperator": "gt",
-        "severity": "High",
-        "queryPeriod": "1d",
-        "suppressionDuration": "5h",
-        "queryFrequency": "1h",
-        "name": "AIBP - Malicious extension detected on many devices",
+        "tactics": [
+          "Persistence",
+          "Collection"
+        ],
         "entityMappings": [
           {
             "entityType": "Malware",
@@ -91,21 +100,12 @@
             ]
           }
         ],
-        "tactics": [
-          "Persistence",
-          "Collection"
-        ],
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "Am I Being Pwned detected the browser extension {{MalwareName}} ({{ExtensionId}}) on {{AffectedMachines}} devices. See custom details for the risk rating and the installation count across inventory sources.",
-          "alertDynamicProperties": [
-            {
-              "alertProperty": "AlertLink",
-              "value": "DashboardUrl"
-            }
-          ],
-          "alertDisplayNameFormat": "AIBP - {{MalwareName}} detected on {{AffectedMachines}} devices"
+        "status": "Available",
+        "queryFrequency": "1h",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
         },
-        "suppressionEnabled": false
+        "severity": "High"
       }
     }
   ]

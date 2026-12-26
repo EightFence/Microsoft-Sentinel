@@ -14,36 +14,44 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "enabled": true,
-            "reopenClosedIncident": false,
-            "lookbackDuration": "P1D",
-            "matchingMethod": "Selected",
-            "groupByCustomDetails": [
-              "AssetKey"
-            ]
-          }
+        "queryPeriod": "2h",
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{SessionSummary}}",
+          "alertDisplayNameFormat": "Spikerz - Session on {{Platform}} account {{AssetName}} could not be revoked"
         },
         "query": "let RunInterval = 30m;\nlet Grace = 30m;\nlet IngestionDelay = 30m;\nlet Lookback = Grace + RunInterval + IngestionDelay;\nlet Failures = materialize(Spikerz_ActivityLogs_CL\n  | where TimeGenerated > ago(Lookback)\n  | where EventAction == \"platform_session_revoke_failed\"\n  | where coalesce(column_ifexists(\"IsTest\", false), false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | extend IngestedAt = ingestion_time()\n  | where IngestedAt > ago(Grace + RunInterval) and IngestedAt <= ago(Grace)\n  | extend\n      SessionId = tostring(Metadata.sessionId),\n      FailedAt = coalesce(EventTime, TimeGenerated),\n      RevokeOutcome = tostring(Metadata.reason),\n      HolderEmail = tolower(tostring(Metadata.holderEmail)),\n      ActorEmail = tolower(InitiatedByEmail)\n  | where isnotempty(SessionId)\n  | summarize arg_max(FailedAt, EventId, Platform, AccountId, AssetUsername, AssetFullName, WorkspaceId, WorkspaceName, RevokeOutcome, HolderEmail, ActorEmail, InitiatedByType, SourceIp, Device, Location) by SessionId);\nlet FailedSessions = Failures | distinct SessionId;\nlet Revoked = Spikerz_ActivityLogs_CL\n  | where TimeGenerated > ago(Lookback)\n  | where EventAction == \"platform_session_revoked\"\n  | where coalesce(column_ifexists(\"IsTest\", false), false) == false\n  | extend SessionId = tostring(Metadata.sessionId)\n  | where SessionId in (FailedSessions)\n  | summarize RevokedAt = max(coalesce(EventTime, TimeGenerated)) by SessionId;\nFailures\n| join kind=leftouter Revoked on SessionId\n| where isnull(RevokedAt) or RevokedAt < FailedAt\n| extend\n    AssetName = coalesce(AssetUsername, AccountId),\n    AssetKey = iff(isnotempty(AccountId), strcat(Platform, \":\", AccountId), strcat(\"session:\", SessionId)),\n    HolderUpnName = tostring(split(HolderEmail, \"@\")[0]),\n    HolderUpnSuffix = tostring(split(HolderEmail, \"@\")[1]),\n    ActorUpnName = tostring(split(ActorEmail, \"@\")[0]),\n    ActorUpnSuffix = tostring(split(ActorEmail, \"@\")[1])\n| extend SessionSummary = strcat(\n    \"Spikerz could not revoke a session on the \", Platform, \" account \", AssetName, \" in Spikerz workspace \", WorkspaceName,\n    \" at \", format_datetime(FailedAt, \"yyyy-MM-dd HH:mm\"), \" UTC, and no later revoke of the same session succeeded.\",\n    iff(isnotempty(HolderEmail), strcat(\" Session holder: \", HolderEmail, \".\"), \"\"),\n    iff(isnotempty(RevokeOutcome), strcat(\" Revoke outcome: \", RevokeOutcome, \".\"), \"\"),\n    iff(isnotempty(ActorEmail), strcat(\" Revoke requested by: \", ActorEmail, \".\"), \"\"))\n| project FailedAt, SessionId, EventId, Platform, AccountId, AssetName, AssetFullName, AssetKey, WorkspaceId, WorkspaceName, RevokeOutcome, HolderEmail, HolderUpnName, HolderUpnSuffix, ActorEmail, ActorUpnName, ActorUpnSuffix, InitiatedByType, SourceIp, Device, Location, SessionSummary\n",
+        "name": "Spikerz - Platform session could not be revoked",
         "triggerThreshold": 0,
+        "description": "Identifies platform sessions on protected social media accounts that Spikerz tried to end but could not, when no successful revoke of the same session followed within 30 minutes.\nSpikerz ends platform sessions when access is removed or a login looks risky, so a session that stays active can leave a former user or an attacker signed in to the account.\nSpikerz rotates the account password when a revoke is not confirmed, so check that the rotation completed and review the session holder's recent activity.\n",
+        "incidentConfiguration": {
+          "groupingConfiguration": {
+            "matchingMethod": "Selected",
+            "reopenClosedIncident": false,
+            "groupByCustomDetails": [
+              "AssetKey"
+            ],
+            "lookbackDuration": "P1D",
+            "enabled": true
+          },
+          "createIncident": true
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
         "customDetails": {
-          "AssetKey": "AssetKey",
-          "SpikerzEventId": "EventId",
           "SessionId": "SessionId",
           "FailedAt": "FailedAt",
-          "RevokeOutcome": "RevokeOutcome",
+          "SessionHolder": "HolderEmail",
           "SpikerzWorkspace": "WorkspaceName",
-          "SessionHolder": "HolderEmail"
+          "RevokeOutcome": "RevokeOutcome",
+          "AssetKey": "AssetKey",
+          "SpikerzEventId": "EventId"
         },
-        "description": "Identifies platform sessions on protected social media accounts that Spikerz tried to end but could not, when no successful revoke of the same session followed within 30 minutes.\nSpikerz ends platform sessions when access is removed or a login looks risky, so a session that stays active can leave a former user or an attacker signed in to the account.\nSpikerz rotates the account password when a revoke is not confirmed, so check that the rotation completed and review the session holder's recent activity.\n",
-        "status": "Available",
-        "triggerOperator": "gt",
-        "severity": "Medium",
-        "queryPeriod": "2h",
-        "queryFrequency": "30m",
-        "name": "Spikerz - Platform session could not be revoked",
+        "tactics": [
+          "Persistence",
+          "DefenseEvasion"
+        ],
         "entityMappings": [
           {
             "entityType": "Account",
@@ -115,17 +123,9 @@
             ]
           }
         ],
-        "tactics": [
-          "Persistence",
-          "DefenseEvasion"
-        ],
-        "alertDetailsOverride": {
-          "alertDisplayNameFormat": "Spikerz - Session on {{Platform}} account {{AssetName}} could not be revoked",
-          "alertDescriptionFormat": "{{SessionSummary}}"
-        },
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        }
+        "status": "Available",
+        "queryFrequency": "30m",
+        "severity": "Medium"
       }
     }
   ]

@@ -14,44 +14,55 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "enabled": true,
-            "reopenClosedIncident": false,
-            "lookbackDuration": "PT6H",
-            "matchingMethod": "Selected",
-            "groupByCustomDetails": [
-              "AssetKey"
-            ]
-          }
+        "queryPeriod": "6h",
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Spikerz - {{AlertType}} on {{Target}}",
+          "alertSeverityColumnName": "Severity",
+          "alertDescriptionFormat": "{{AlertSummary}}"
         },
         "query": "let RunInterval = 5m;\nlet IngestionDelay = 30m;\nlet DedupeWindow = 6h;\nlet RecentAlerts = materialize(Spikerz_Alerts_CL\n  | where TimeGenerated > ago(DedupeWindow)\n  | where isnotempty(AlertId)\n  | extend IngestedAt = ingestion_time());\nlet SeenBefore = RecentAlerts\n  | where IngestedAt <= ago(RunInterval)\n  | distinct AlertId;\nRecentAlerts\n| where TimeGenerated > ago(RunInterval + IngestionDelay)\n| where IngestedAt > ago(RunInterval)\n| where Severity in (\"High\", \"Medium\")\n| where coalesce(IsTest, false) == false\n| where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n| summarize arg_min(IngestedAt, TimeGenerated, AlertTime, AlertType, Category, Severity, Platform, AccountId, AssetUsername, AssetFullName, AssetOwner, WorkspaceName, EmployeeId, EmployeeEmail, InitiatedByName, InitiatedByEmail, SourceIp, Device, Location, Metadata) by AlertId\n| join kind=leftanti SeenBefore on AlertId\n| extend\n    EmployeeEmail = tolower(EmployeeEmail),\n    UserEmail = tolower(coalesce(tostring(Metadata.employeeEmail), tostring(Metadata.email))),\n    NewValue = tostring(Metadata.newValue),\n    TwoFactorMethod = tostring(Metadata.authName),\n    RoleList = coalesce(Metadata.afterRoles, Metadata.roles),\n    RawUrl = case(\n      AlertType == \"websiteAdded\", tostring(Metadata.website),\n      AlertType == \"pinLinkChanged\", tostring(Metadata.current),\n      Category == \"impersonation\", coalesce(tostring(Metadata.profileUrl), tostring(Metadata.url)),\n      \"\"),\n    InitiatedBy = coalesce(InitiatedByEmail, InitiatedByName),\n    AssetName = coalesce(AssetUsername, AccountId)\n| extend\n    Roles = iff(array_length(RoleList) > 0, strcat_array(RoleList, \", \"), tostring(RoleList)),\n    Url = case(isempty(RawUrl), \"\", RawUrl matches regex @\"(?i)^https?://\", RawUrl, strcat(\"https://\", RawUrl)),\n    AssetKey = case(\n      isnotempty(AccountId), strcat(Platform, \":\", AccountId),\n      isnotempty(EmployeeId), strcat(\"employee:\", EmployeeId),\n      strcat(\"alert:\", AlertId)),\n    Target = case(\n      isnotempty(AssetName), strcat(Platform, \" account \", AssetName),\n      isnotempty(EmployeeEmail), EmployeeEmail,\n      isnotempty(UserEmail), UserEmail,\n      strcat(\"Spikerz workspace \", WorkspaceName)),\n    EmployeeUpnName = tostring(split(EmployeeEmail, \"@\")[0]),\n    EmployeeUpnSuffix = tostring(split(EmployeeEmail, \"@\")[1]),\n    UserUpnName = tostring(split(UserEmail, \"@\")[0]),\n    UserUpnSuffix = tostring(split(UserEmail, \"@\")[1])\n| extend AlertSummary = strcat(\n    \"Spikerz raised a \", Severity, \" severity \", AlertType, \" alert on \", Target,\n    iff(isnotempty(AssetFullName), strcat(\" (\", AssetFullName, \")\"), \"\"),\n    \" in Spikerz workspace \", WorkspaceName,\n    iff(isnotnull(AlertTime), strcat(\" at \", format_datetime(AlertTime, \"yyyy-MM-dd HH:mm\"), \" UTC\"), \"\"), \".\",\n    iff(isnotempty(Device), strcat(\" Device: \", Device, \".\"), \"\"),\n    iff(isnotempty(Location), strcat(\" Location: \", Location, \".\"), \"\"),\n    iff(isnotempty(NewValue), strcat(\" New value: \", NewValue, \".\"), \"\"),\n    iff(isnotempty(Url), strcat(\" Link: \", Url, \".\"), \"\"),\n    iff(isnotempty(UserEmail) and UserEmail != EmployeeEmail, strcat(\" User in the alert: \", UserEmail, \".\"), \"\"))\n| project TimeGenerated, AlertTime, AlertId, AlertType, Category, Severity, Platform, AccountId, AssetName, AssetFullName, AssetOwner, AssetKey, WorkspaceName, EmployeeEmail, EmployeeUpnName, EmployeeUpnSuffix, UserEmail, UserUpnName, UserUpnSuffix, SourceIp, Device, Location, NewValue, TwoFactorMethod, Roles, Url, InitiatedBy, Target, AlertSummary\n",
+        "name": "Spikerz - High or medium severity alert on a protected account",
         "triggerThreshold": 0,
+        "description": "Identifies each new high or medium severity Spikerz security alert, such as a suspicious login, an account lockout, a compromised or unauthorized user, a breached email, an impersonator, or a change to a password, two-factor method, recovery email, phone number or role on a protected social media account.\nEach Spikerz alert becomes one alert with the severity Spikerz assigned, and alerts on the same protected account within six hours are grouped into one incident.\nAlerts are deduplicated on the Spikerz alert ID, and the hourly connection test and the alerts sent by the Test SIEM alerts button are ignored.\n",
+        "incidentConfiguration": {
+          "groupingConfiguration": {
+            "matchingMethod": "Selected",
+            "reopenClosedIncident": false,
+            "groupByCustomDetails": [
+              "AssetKey"
+            ],
+            "lookbackDuration": "PT6H",
+            "enabled": true
+          },
+          "createIncident": true
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
         "customDetails": {
-          "Url": "Url",
-          "AlertTime": "AlertTime",
-          "SpikerzAlertId": "AlertId",
-          "SpikerzWorkspace": "WorkspaceName",
           "AlertType": "AlertType",
           "Location": "Location",
-          "InitiatedBy": "InitiatedBy",
-          "TwoFactorMethod": "TwoFactorMethod",
-          "NewValue": "NewValue",
-          "AssetOwner": "AssetOwner",
-          "Category": "Category",
-          "AssetKey": "AssetKey",
           "Device": "Device",
+          "Roles": "Roles",
+          "InitiatedBy": "InitiatedBy",
+          "AlertTime": "AlertTime",
+          "NewValue": "NewValue",
+          "SpikerzWorkspace": "WorkspaceName",
+          "SpikerzAlertId": "AlertId",
+          "TwoFactorMethod": "TwoFactorMethod",
+          "AssetOwner": "AssetOwner",
           "Platform": "Platform",
-          "Roles": "Roles"
+          "Url": "Url",
+          "AssetKey": "AssetKey",
+          "Category": "Category"
         },
-        "description": "Identifies each new high or medium severity Spikerz security alert, such as a suspicious login, an account lockout, a compromised or unauthorized user, a breached email, an impersonator, or a change to a password, two-factor method, recovery email, phone number or role on a protected social media account.\nEach Spikerz alert becomes one alert with the severity Spikerz assigned, and alerts on the same protected account within six hours are grouped into one incident.\nAlerts are deduplicated on the Spikerz alert ID, and the hourly connection test and the alerts sent by the Test SIEM alerts button are ignored.\n",
-        "status": "Available",
-        "triggerOperator": "gt",
-        "severity": "High",
-        "queryPeriod": "6h",
-        "queryFrequency": "5m",
-        "name": "Spikerz - High or medium severity alert on a protected account",
+        "tactics": [
+          "ResourceDevelopment",
+          "InitialAccess",
+          "Persistence",
+          "CredentialAccess"
+        ],
         "entityMappings": [
           {
             "entityType": "Account",
@@ -132,20 +143,9 @@
             ]
           }
         ],
-        "tactics": [
-          "ResourceDevelopment",
-          "InitialAccess",
-          "Persistence",
-          "CredentialAccess"
-        ],
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "{{AlertSummary}}",
-          "alertSeverityColumnName": "Severity",
-          "alertDisplayNameFormat": "Spikerz - {{AlertType}} on {{Target}}"
-        },
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        }
+        "status": "Available",
+        "queryFrequency": "5m",
+        "severity": "High"
       }
     }
   ]
