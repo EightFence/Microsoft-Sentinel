@@ -14,56 +14,59 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "alertDetailsOverride": {
-          "alertDescriptionFormat": "Risk score {{RiskScore}}, confidence {{ConfidenceRating}}, malware {{RelatedMalware}}",
-          "alertSeverityColumnName": "AlertSeverity",
-          "alertDisplayNameFormat": "Cyble IOC - File Hash ({{HashAlgorithm}}): {{ObservableValue}}",
-          "alertDynamicProperties": []
-        },
-        "subTechniques": [
-          "T1204.002"
-        ],
-        "description": "'Creates an incident when Cyble Vision publishes a new malicious file hash indicator (MD5, SHA-1 or SHA-256) to the ThreatIntelIndicators table. Repeated ingestions of the same indicator within 14 days do not create new incidents.'\n",
-        "status": "Available",
         "suppressionEnabled": false,
+        "query": "let lookback = 1h;\nlet iocFilter = dynamic([\"file:hashes.MD5\", \"file:hashes.'SHA-1'\", \"file:hashes.'SHA-256'\"]);\nlet known = ThreatIntelIndicators\n    | where TimeGenerated between (ago(14d) .. ago(lookback))\n    | where SourceSystem == \"CybleVisionIOC\"\n    | distinct Id;\nThreatIntelIndicators\n| where TimeGenerated > ago(lookback)\n| where SourceSystem == \"CybleVisionIOC\"\n| where ObservableKey in (iocFilter)\n| summarize arg_max(TimeGenerated, *) by Id\n| where IsActive == true and ValidUntil > now()\n| join kind=leftanti known on Id\n| extend ConfidenceRating = tostring(AdditionalFields.confidenceRating)\n| extend AlertSeverity = case(ConfidenceRating =~ \"high\", \"High\", ConfidenceRating =~ \"medium\", \"Medium\", ConfidenceRating =~ \"low\", \"Low\", \"Informational\")\n| extend HashAlgorithm = case(ObservableKey has \"MD5\", \"MD5\", ObservableKey has \"SHA-1\", \"SHA1\", \"SHA256\")\n| extend IndicatorId      = Id,\n         IocType          = tostring(AdditionalFields.iocType),\n         RiskScore        = Confidence,\n         Sources          = strcat_array(AdditionalFields.sources, \", \"),\n         BehaviourTags    = strcat_array(AdditionalFields.behaviourTags, \", \"),\n         RelatedMalware   = strcat_array(AdditionalFields.relatedMalware, \", \"),\n         ThreatActors     = strcat_array(AdditionalFields.relatedThreatActors, \", \"),\n         TargetCountries  = strcat_array(AdditionalFields.targetCountries, \", \"),\n         TargetIndustries = strcat_array(AdditionalFields.targetIndustries, \", \"),\n         TargetRegions    = strcat_array(AdditionalFields.targetRegions, \", \"),\n         FirstSeen        = todatetime(AdditionalFields.firstSeen),\n         LastSeen         = todatetime(AdditionalFields.lastSeen),\n         MalwareName      = tostring(AdditionalFields.relatedMalware[0])\n| project TimeGenerated, IndicatorId, ObservableKey, ObservableValue, HashAlgorithm, IocType, RiskScore, ConfidenceRating, AlertSeverity,\n          Sources, BehaviourTags, RelatedMalware, MalwareName, ThreatActors, TargetCountries, TargetIndustries, TargetRegions,\n          FirstSeen, LastSeen, ValidUntil\n",
+        "severity": "Medium",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "suppressionDuration": "PT5H",
+        "tactics": [
+          "Execution"
+        ],
+        "triggerThreshold": 0,
+        "queryFrequency": "1h",
         "incidentConfiguration": {
+          "createIncident": true,
           "groupingConfiguration": {
             "matchingMethod": "Selected",
-            "groupByEntities": [
-              "FileHash"
-            ],
+            "lookbackDuration": "P7D",
             "enabled": true,
             "groupByCustomDetails": [
               "IndicatorID"
             ],
-            "lookbackDuration": "P7D",
-            "reopenClosedIncident": false
-          },
-          "createIncident": true
+            "reopenClosedIncident": false,
+            "groupByEntities": [
+              "FileHash"
+            ]
+          }
         },
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
+        "status": "Available",
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Cyble IOC - File Hash ({{HashAlgorithm}}): {{ObservableValue}}",
+          "alertDescriptionFormat": "Risk score {{RiskScore}}, confidence {{ConfidenceRating}}, malware {{RelatedMalware}}",
+          "alertDynamicProperties": [],
+          "alertSeverityColumnName": "AlertSeverity"
         },
         "customDetails": {
-          "IocType": "IocType",
-          "IndicatorID": "IndicatorId",
-          "ValidUntil": "ValidUntil",
-          "FirstSeen": "FirstSeen",
-          "ThreatActors": "ThreatActors",
-          "RelatedMalwares": "RelatedMalware",
-          "BehaviourTags": "BehaviourTags",
-          "RiskScore": "RiskScore",
-          "ConfidenceRating": "ConfidenceRating",
-          "LastSeen": "LastSeen",
-          "TargetedIndustries": "TargetIndustries",
-          "Sources": "Sources",
           "TargetedRegions": "TargetRegions",
-          "TargetedCountries": "TargetCountries"
+          "Sources": "Sources",
+          "BehaviourTags": "BehaviourTags",
+          "ConfidenceRating": "ConfidenceRating",
+          "RelatedMalwares": "RelatedMalware",
+          "FirstSeen": "FirstSeen",
+          "TargetedCountries": "TargetCountries",
+          "ValidUntil": "ValidUntil",
+          "LastSeen": "LastSeen",
+          "RiskScore": "RiskScore",
+          "IndicatorID": "IndicatorId",
+          "TargetedIndustries": "TargetIndustries",
+          "ThreatActors": "ThreatActors",
+          "IocType": "IocType"
         },
-        "triggerThreshold": 0,
+        "description": "'Creates an incident when Cyble Vision publishes a new malicious file hash indicator (MD5, SHA-1 or SHA-256) to the ThreatIntelIndicators table. Repeated ingestions of the same indicator within 14 days do not create new incidents.'\n",
         "entityMappings": [
           {
-            "entityType": "FileHash",
             "fieldMappings": [
               {
                 "columnName": "HashAlgorithm",
@@ -73,28 +76,25 @@
                 "columnName": "ObservableValue",
                 "identifier": "Value"
               }
-            ]
+            ],
+            "entityType": "FileHash"
           },
           {
-            "entityType": "Malware",
             "fieldMappings": [
               {
                 "columnName": "MalwareName",
                 "identifier": "Name"
               }
-            ]
+            ],
+            "entityType": "Malware"
           }
         ],
-        "suppressionDuration": "PT5H",
-        "queryFrequency": "1h",
-        "name": "Cyble IOC - File Hash",
-        "queryPeriod": "14d",
         "triggerOperator": "gt",
-        "query": "let lookback = 1h;\nlet iocFilter = dynamic([\"file:hashes.MD5\", \"file:hashes.'SHA-1'\", \"file:hashes.'SHA-256'\"]);\nlet known = ThreatIntelIndicators\n    | where TimeGenerated between (ago(14d) .. ago(lookback))\n    | where SourceSystem == \"CybleVisionIOC\"\n    | distinct Id;\nThreatIntelIndicators\n| where TimeGenerated > ago(lookback)\n| where SourceSystem == \"CybleVisionIOC\"\n| where ObservableKey in (iocFilter)\n| summarize arg_max(TimeGenerated, *) by Id\n| where IsActive == true and ValidUntil > now()\n| join kind=leftanti known on Id\n| extend ConfidenceRating = tostring(AdditionalFields.confidenceRating)\n| extend AlertSeverity = case(ConfidenceRating =~ \"high\", \"High\", ConfidenceRating =~ \"medium\", \"Medium\", ConfidenceRating =~ \"low\", \"Low\", \"Informational\")\n| extend HashAlgorithm = case(ObservableKey has \"MD5\", \"MD5\", ObservableKey has \"SHA-1\", \"SHA1\", \"SHA256\")\n| extend IndicatorId      = Id,\n         IocType          = tostring(AdditionalFields.iocType),\n         RiskScore        = Confidence,\n         Sources          = strcat_array(AdditionalFields.sources, \", \"),\n         BehaviourTags    = strcat_array(AdditionalFields.behaviourTags, \", \"),\n         RelatedMalware   = strcat_array(AdditionalFields.relatedMalware, \", \"),\n         ThreatActors     = strcat_array(AdditionalFields.relatedThreatActors, \", \"),\n         TargetCountries  = strcat_array(AdditionalFields.targetCountries, \", \"),\n         TargetIndustries = strcat_array(AdditionalFields.targetIndustries, \", \"),\n         TargetRegions    = strcat_array(AdditionalFields.targetRegions, \", \"),\n         FirstSeen        = todatetime(AdditionalFields.firstSeen),\n         LastSeen         = todatetime(AdditionalFields.lastSeen),\n         MalwareName      = tostring(AdditionalFields.relatedMalware[0])\n| project TimeGenerated, IndicatorId, ObservableKey, ObservableValue, HashAlgorithm, IocType, RiskScore, ConfidenceRating, AlertSeverity,\n          Sources, BehaviourTags, RelatedMalware, MalwareName, ThreatActors, TargetCountries, TargetIndustries, TargetRegions,\n          FirstSeen, LastSeen, ValidUntil\n",
-        "severity": "Medium",
-        "tactics": [
-          "Execution"
-        ]
+        "subTechniques": [
+          "T1204.002"
+        ],
+        "queryPeriod": "14d",
+        "name": "Cyble IOC - File Hash"
       }
     }
   ]

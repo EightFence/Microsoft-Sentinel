@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/23ee9248-cc86-4e50-b1e3-20dc1090b596')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/23ee9248-cc86-4e50-b1e3-20dc1090b596')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "query": "let blockThreshold = 5;\nRecoRuntimeViolations_CL\n| where TimeGenerated > ago(1h)\n| where Action == \"RUNTIME_ACTION_BLOCK\"\n| where isnotempty(UserEmail)\n| summarize\n    BlockCount = sum(coalesce(RepeatedCount, 1)),\n    FirstBlock = min(EvaluatedAt),\n    LastBlock = max(EvaluatedAt),\n    Policies = make_set(PolicyId, 20),\n    Agents = make_set(AgentName, 20),\n    Tools = make_set(ToolName, 20),\n    TargetApps = make_set(TargetApp, 20)\n    by UserEmail\n| where BlockCount >= blockThreshold\n| extend AccountName = tostring(split(UserEmail, \"@\")[0]), UPNSuffix = tostring(split(UserEmail, \"@\")[1])\n",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "Reco runtime policies blocked {{BlockCount}} events for {{UserEmail}} since {{FirstBlock}}.",
+          "alertDisplayNameFormat": "Reco: {{BlockCount}} blocked AI runtime events for {{UserEmail}}"
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "severity": "Medium",
+        "tactics": [
+          "Exfiltration"
+        ],
+        "triggerThreshold": 0,
+        "queryFrequency": "1h",
+        "status": "Available",
+        "customDetails": {
+          "TargetApps": "TargetApps",
+          "BlockCount": "BlockCount"
+        },
+        "description": "'Detects a user whose AI prompts, responses or tool calls were blocked by Reco runtime policies several times within an hour. Repeated blocks can indicate an attempt to send sensitive data to an AI tool or to bypass an AI usage policy. Prompt content is masked by Reco and is not available in this table.'\n",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "columnName": "AccountName",
+                "identifier": "Name"
+              },
+              {
+                "columnName": "UPNSuffix",
+                "identifier": "UPNSuffix"
+              }
+            ],
+            "entityType": "Account"
+          }
+        ],
+        "triggerOperator": "gt",
+        "queryPeriod": "1h",
+        "name": "Reco - Spike of blocked AI runtime violations by user"
+      }
+    }
+  ]
+}
