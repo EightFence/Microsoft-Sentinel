@@ -1,0 +1,88 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "Parameters": {
+    "Workspace": {
+      "type": "string"
+    }
+  },
+  "resources": [
+    {
+      "id": "[concat(resourceId('Microsoft.OperationalInsights/workspaces/providers', parameters('workspace'), 'Microsoft.SecurityInsights'),'/alertRules/b2ba3aea-1b6c-41a6-af76-ff2f20c36323')]",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/b2ba3aea-1b6c-41a6-af76-ff2f20c36323')]",
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "kind": "Scheduled",
+      "apiVersion": "2021-03-01-preview",
+      "properties": {
+        "triggerOperator": "gt",
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
+        "name": "GCP Compute Engine - firewall rule allows inbound access from the internet",
+        "queryPeriod": "1h",
+        "customDetails": {
+          "ProjectId": "ProjectId",
+          "UserAgent": "UserAgent",
+          "Method": "MethodName",
+          "AllowedRules": "AllowedRules",
+          "FirewallRule": "FirewallRuleName",
+          "SourceRanges": "SourceRanges"
+        },
+        "severity": "Medium",
+        "triggerThreshold": 0,
+        "tactics": [
+          "DefenseEvasion"
+        ],
+        "queryFrequency": "1h",
+        "query": "GCPComputeEngine\n| extend MethodName = tostring(ProtoPayload.methodName)\n| where MethodName has_any (\"compute.firewalls.insert\", \"compute.firewalls.patch\", \"compute.firewalls.update\")\n| extend SourceRanges = tostring(ProtoPayload.request.sourceRanges)\n| where SourceRanges has_any (\"0.0.0.0/0\", \"::/0\")\n| where isempty(tostring(ProtoPayload.request.denieds))\n| extend\n    PrincipalEmail = tostring(ProtoPayload.authenticationInfo.principalEmail),\n    CallerIpAddress = tostring(ProtoPayload.requestMetadata.callerIp),\n    UserAgent = tostring(ProtoPayload.requestMetadata.callerSuppliedUserAgent),\n    ResourceName = tostring(ProtoPayload.resourceName),\n    ProjectId = tostring(GCPResource.labels.project_id),\n    AllowedRules = tostring(ProtoPayload.request.alloweds),\n    Direction = tostring(ProtoPayload.request.direction)\n| extend FirewallRuleName = tostring(split(ResourceName, \"/\")[-1])\n| extend\n    AccountName = tostring(split(PrincipalEmail, \"@\")[0]),\n    AccountUPNSuffix = tostring(split(PrincipalEmail, \"@\")[1])\n| project TimeGenerated,\n          PrincipalEmail,\n          AccountName,\n          AccountUPNSuffix,\n          CallerIpAddress,\n          UserAgent,\n          ProjectId,\n          FirewallRuleName,\n          ResourceName,\n          MethodName,\n          AllowedRules,\n          SourceRanges,\n          Direction,\n          InsertId\n",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "{{PrincipalEmail}} created or modified firewall rule {{FirewallRuleName}} in project {{ProjectId}} so that it accepts inbound traffic from any address.\n\nReview the allowed protocols and ports in the alert details and confirm that the exposure was approved.",
+          "alertDisplayNameFormat": "Firewall rule {{FirewallRuleName}} opened to the internet by {{PrincipalEmail}}"
+        },
+        "description": "Identifies when a Google Cloud firewall rule is created or modified to accept inbound traffic from any address (0.0.0.0/0 or ::/0).\nOpening a firewall rule to the whole internet can expose services such as SSH or RDP, and adversaries may add or loosen firewall rules to gain access or weaken defenses.\nReview who made the change, which protocols and ports the rule allows, and whether the exposure was approved.\n",
+        "status": "Available",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "columnName": "PrincipalEmail",
+                "identifier": "FullName"
+              },
+              {
+                "columnName": "AccountName",
+                "identifier": "Name"
+              },
+              {
+                "columnName": "AccountUPNSuffix",
+                "identifier": "UPNSuffix"
+              }
+            ],
+            "entityType": "Account"
+          },
+          {
+            "fieldMappings": [
+              {
+                "columnName": "CallerIpAddress",
+                "identifier": "Address"
+              }
+            ],
+            "entityType": "IP"
+          },
+          {
+            "fieldMappings": [
+              {
+                "columnName": "ProjectId",
+                "identifier": "Name"
+              },
+              {
+                "columnName": "FirewallRuleName",
+                "identifier": "InstanceName"
+              }
+            ],
+            "entityType": "CloudApplication"
+          }
+        ]
+      }
+    }
+  ]
+}

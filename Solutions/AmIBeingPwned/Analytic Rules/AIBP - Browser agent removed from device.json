@@ -14,23 +14,41 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "triggerThreshold": 0,
-        "alertDetailsOverride": {
-          "alertDisplayNameFormat": "AIBP browser agent removed from {{DeviceLabel}}",
-          "alertDescriptionFormat": "The Am I Being Pwned browser agent was removed from {{DeviceLabel}} ({{Platform}}). Check whether the removal was expected."
-        },
-        "severity": "Medium",
-        "queryFrequency": "1h",
+        "triggerOperator": "gt",
+        "name": "AIBP - Browser agent removed from device",
         "queryPeriod": "1d",
         "customDetails": {
-          "DeviceId": "DeviceId",
           "Platform": "Platform",
-          "EnrolledDays": "EnrolledDays"
+          "EnrolledDays": "EnrolledDays",
+          "DeviceId": "DeviceId"
         },
-        "suppressionEnabled": false,
+        "incidentConfiguration": {
+          "groupingConfiguration": {
+            "reopenClosedIncident": false,
+            "lookbackDuration": "1d",
+            "enabled": true,
+            "matchingMethod": "AllEntities"
+          },
+          "createIncident": true
+        },
+        "suppressionDuration": "5h",
+        "severity": "Medium",
+        "triggerThreshold": 0,
+        "eventGroupingSettings": {
+          "aggregationKind": "AlertPerResult"
+        },
         "tactics": [
           "DefenseEvasion"
         ],
+        "queryFrequency": "1h",
+        "query": "AIBPEvents_CL\n// Use ingestion time to include delayed events.\n| where ingestion_time() > ago(1h)\n| where EventType == \"device.uninstalled\"\n| summarize arg_max(TimeGenerated, *) by EventId\n| extend EnrolledDays = toint(Data.enrolledDays), LastSeenAt = todatetime(Data.lastSeenAt)\n| extend DeviceLabel = iif(isempty(MachineName), DeviceId, MachineName)\n| project TimeGenerated, DeviceId, DeviceLabel, MachineName, IdentityEmail, Platform, EnrolledDays, LastSeenAt",
+        "alertDetailsOverride": {
+          "alertDescriptionFormat": "The Am I Being Pwned browser agent was removed from {{DeviceLabel}} ({{Platform}}). Check whether the removal was expected.",
+          "alertDisplayNameFormat": "AIBP browser agent removed from {{DeviceLabel}}"
+        },
+        "suppressionEnabled": false,
+        "description": "Identifies removal of the Am I Being Pwned browser agent. Removal stops reporting from that agent. Check whether the device was retired or reimaged and whether another source still reports its extensions.",
+        "status": "Available",
         "entityMappings": [
           {
             "fieldMappings": [
@@ -50,25 +68,7 @@
             ],
             "entityType": "Host"
           }
-        ],
-        "query": "AIBPEvents_CL\n// Use ingestion time to include delayed events.\n| where ingestion_time() > ago(1h)\n| where EventType == \"device.uninstalled\"\n| summarize arg_max(TimeGenerated, *) by EventId\n| extend EnrolledDays = toint(Data.enrolledDays), LastSeenAt = todatetime(Data.lastSeenAt)\n| extend DeviceLabel = iif(isempty(MachineName), DeviceId, MachineName)\n| project TimeGenerated, DeviceId, DeviceLabel, MachineName, IdentityEmail, Platform, EnrolledDays, LastSeenAt",
-        "eventGroupingSettings": {
-          "aggregationKind": "AlertPerResult"
-        },
-        "status": "Available",
-        "incidentConfiguration": {
-          "groupingConfiguration": {
-            "lookbackDuration": "1d",
-            "matchingMethod": "AllEntities",
-            "enabled": true,
-            "reopenClosedIncident": false
-          },
-          "createIncident": true
-        },
-        "suppressionDuration": "5h",
-        "description": "Identifies removal of the Am I Being Pwned browser agent. Removal stops reporting from that agent. Check whether the device was retired or reimaged and whether another source still reports its extensions.",
-        "name": "AIBP - Browser agent removed from device",
-        "triggerOperator": "gt"
+        ]
       }
     }
   ]
