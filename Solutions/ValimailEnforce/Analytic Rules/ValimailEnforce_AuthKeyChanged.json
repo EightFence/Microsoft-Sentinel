@@ -14,9 +14,34 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "tactics": [
+          "DefenseEvasion"
+        ],
+        "queryPeriod": "1h",
+        "queryFrequency": "1h",
+        "description": "This query searches for deletion of SPF delegations or DKIM keys, which are medium-severity events\nthat could degrade email authentication posture for a domain.\n",
+        "query": "ValimailEnforceEvents_CL\n| where EventSeverity == \"Medium\"\n| where EventCategory in (\"SPFConfiguration\", \"DKIMConfiguration\")\n| where IsHighValueEvent == true\n| summarize\n    EventCount = count(),\n    FirstSeen = min(PerformedAt),\n    LastSeen = max(PerformedAt),\n    AffectedDomains = make_set(Subject),\n    Actions = make_set(EventType)\n  by User, EventCategory\n| extend\n    AccountName = tostring(split(User, \"@\")[0]),\n    AccountDomain = tostring(split(User, \"@\")[1]),\n    DomainName = tostring(AffectedDomains[0])\n",
+        "status": "Available",
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "{{EventCategory}} key deleted on {{EventCount}} domain(s) by {{User}}",
+          "alertDescriptionFormat": "User '{{User}}' deleted one or more {{EventCategory}} records affecting\ndomains: {{AffectedDomains}}. This may weaken email authentication posture.\n"
+        },
+        "incidentConfiguration": {
+          "groupingConfiguration": {
+            "matchingMethod": "Selected",
+            "lookbackDuration": "1d",
+            "reopenClosedIncident": false,
+            "groupByEntities": [
+              "Account"
+            ],
+            "enabled": true
+          },
+          "createIncident": true
+        },
+        "severity": "Medium",
         "entityMappings": [
           {
-            "entityType": "Account",
             "fieldMappings": [
               {
                 "columnName": "AccountName",
@@ -26,46 +51,21 @@
                 "columnName": "AccountDomain",
                 "identifier": "UPNSuffix"
               }
-            ]
+            ],
+            "entityType": "Account"
           },
           {
-            "entityType": "DNS",
             "fieldMappings": [
               {
                 "columnName": "DomainName",
                 "identifier": "DomainName"
               }
-            ]
-          }
-        ],
-        "tactics": [
-          "DefenseEvasion"
-        ],
-        "description": "This query searches for deletion of SPF delegations or DKIM keys, which are medium-severity events\nthat could degrade email authentication posture for a domain.\n",
-        "triggerOperator": "gt",
-        "alertDetailsOverride": {
-          "alertDisplayNameFormat": "{{EventCategory}} key deleted on {{EventCount}} domain(s) by {{User}}",
-          "alertDescriptionFormat": "User '{{User}}' deleted one or more {{EventCategory}} records affecting\ndomains: {{AffectedDomains}}. This may weaken email authentication posture.\n"
-        },
-        "name": "Valimail Enforce - Email Authentication Key Deleted",
-        "query": "ValimailEnforceEvents_CL\n| where EventSeverity == \"Medium\"\n| where EventCategory in (\"SPFConfiguration\", \"DKIMConfiguration\")\n| where IsHighValueEvent == true\n| summarize\n    EventCount = count(),\n    FirstSeen = min(PerformedAt),\n    LastSeen = max(PerformedAt),\n    AffectedDomains = make_set(Subject),\n    Actions = make_set(EventType)\n  by User, EventCategory\n| extend\n    AccountName = tostring(split(User, \"@\")[0]),\n    AccountDomain = tostring(split(User, \"@\")[1]),\n    DomainName = tostring(AffectedDomains[0])\n",
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "reopenClosedIncident": false,
-            "enabled": true,
-            "matchingMethod": "Selected",
-            "groupByEntities": [
-              "Account"
             ],
-            "lookbackDuration": "1d"
+            "entityType": "DNS"
           }
-        },
-        "queryPeriod": "1h",
-        "severity": "Medium",
-        "queryFrequency": "1h",
-        "triggerThreshold": 0,
-        "status": "Available"
+        ],
+        "name": "Valimail Enforce - Email Authentication Key Deleted",
+        "triggerThreshold": 0
       }
     }
   ]

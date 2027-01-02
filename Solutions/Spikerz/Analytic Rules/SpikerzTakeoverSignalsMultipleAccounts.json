@@ -14,9 +14,51 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "tactics": [
+          "ResourceDevelopment",
+          "InitialAccess",
+          "Persistence",
+          "Impact"
+        ],
+        "queryPeriod": "2h",
+        "queryFrequency": "1h",
+        "description": "Identifies takeover signals on three or more protected social media accounts of the same Spikerz workspace within two hours, such as suspicious logins, changes to recovery emails, phone numbers or two-factor methods, Spikerz lockouts, compromised users, new roles, or disconnected or deactivated accounts.\nA phishing wave or a leaked shared password usually hits several executives or brand accounts at once, and single-account alerts hide that.\nEach affected account becomes its own alert, and the alerts of one Spikerz workspace are grouped into one incident for 24 hours. When a workspace first crosses the threshold every affected account is alerted, and after that only accounts with new signals.\nRoutine new logins and password changes are left out, at least one account must have a signal other than a disconnection or deactivation, and MinAccounts sets the threshold.\n",
+        "query": "let RunInterval = 1h;\nlet Window = 2h;\nlet MinAccounts = 3;\nlet AccessTypes = dynamic([\"suspiciousActivityNewLogin\", \"unauthorizedUserDetected\", \"compromisedUserDetected\", \"compromisedUserPermissionRemoved\", \"autoAccountLockoutNewLoginTriggered\"]);\nlet RecoveryTypes = dynamic([\"emailChange\", \"emailRemoved\", \"phoneNumberChange\", \"phoneNumberRemoved\", \"2faChange\", \"2faRemoved\", \"autoAccountLockoutNumberChangedTriggered\", \"autoAccountLockout2FAChangedTriggered\"]);\nlet PrivilegeTypes = dynamic([\"roleAdded\"]);\nlet RemovalTypes = dynamic([\"accountDisconnected\", \"accountDeactivated\"]);\nlet TakeoverTypes = set_union(AccessTypes, RecoveryTypes, PrivilegeTypes, RemovalTypes);\nlet Signals = materialize(Spikerz_Alerts_CL\n  | where TimeGenerated > ago(Window)\n  | where AlertType in (TakeoverTypes)\n  | where coalesce(IsTest, false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | where isnotempty(WorkspaceId) and isnotempty(AccountId)\n  | extend\n      Signal = case(\n        AlertType in (AccessTypes), \"Access\",\n        AlertType in (RecoveryTypes), \"Recovery\",\n        AlertType in (PrivilegeTypes), \"Privilege\",\n        \"Removal\"),\n      IngestedAt = ingestion_time(),\n      EventTime = coalesce(AlertTime, TimeGenerated),\n      AssetKey = strcat(Platform, \":\", AccountId));\nlet Campaigns = Signals\n  | summarize\n      AffectedAccounts = dcount(AssetKey),\n      TakeoverAccounts = dcountif(AssetKey, Signal != \"Removal\"),\n      PreviousAccounts = dcountif(AssetKey, IngestedAt <= ago(RunInterval)),\n      LastIngested = max(IngestedAt)\n      by WorkspaceId\n  | where AffectedAccounts >= MinAccounts and TakeoverAccounts > 0 and LastIngested > ago(RunInterval)\n  | extend NewCampaign = PreviousAccounts < MinAccounts\n  | project WorkspaceId, AffectedAccounts, NewCampaign;\nSignals\n| join kind=inner Campaigns on WorkspaceId\n| summarize\n    FirstSeen = min(EventTime),\n    LastSeen = max(EventTime),\n    AccountLastIngested = max(IngestedAt),\n    AlertTypes = make_set(AlertType, 10),\n    SignalTypes = make_set(Signal, 4),\n    SpikerzAlertIds = make_set_if(AlertId, isnotempty(AlertId), 10),\n    Devices = make_set_if(Device, isnotempty(Device), 5),\n    Locations = make_set_if(Location, isnotempty(Location), 5),\n    SourceIps = make_set_if(SourceIp, isnotempty(SourceIp), 5),\n    SourceIp = take_anyif(SourceIp, isnotempty(SourceIp)),\n    EmployeeEmail = take_anyif(EmployeeEmail, isnotempty(EmployeeEmail)),\n    AssetUsername = take_anyif(AssetUsername, isnotempty(AssetUsername)),\n    AssetFullName = take_anyif(AssetFullName, isnotempty(AssetFullName)),\n    WorkspaceName = take_anyif(WorkspaceName, isnotempty(WorkspaceName))\n    by WorkspaceId, AffectedAccounts, NewCampaign, Platform, AccountId, AssetKey\n| where NewCampaign or AccountLastIngested > ago(RunInterval)\n| extend\n    AssetName = coalesce(AssetUsername, AccountId),\n    WorkspaceName = coalesce(WorkspaceName, WorkspaceId),\n    EmployeeEmail = tolower(EmployeeEmail)\n| extend\n    EmployeeUpnName = tostring(split(EmployeeEmail, \"@\")[0]),\n    EmployeeUpnSuffix = tostring(split(EmployeeEmail, \"@\")[1]),\n    CampaignSummary = strcat(\n      \"Spikerz raised takeover signals on \", AffectedAccounts, \" protected accounts in Spikerz workspace \", WorkspaceName,\n      \" within two hours. This alert is for the \", Platform, \" account \", AssetName,\n      \", which had these alert types: \", strcat_array(AlertTypes, \", \"), \".\",\n      iff(array_length(Devices) > 0, strcat(\" Devices: \", strcat_array(Devices, \", \"), \".\"), \"\"),\n      iff(array_length(Locations) > 0, strcat(\" Locations: \", strcat_array(Locations, \", \"), \".\"), \"\"),\n      iff(array_length(SourceIps) > 0, strcat(\" Source IP addresses: \", strcat_array(SourceIps, \", \"), \".\"), \"\"),\n      \" The alerts for the other accounts are in the same incident.\")\n| project LastSeen, FirstSeen, WorkspaceId, WorkspaceName, AffectedAccounts, Platform, AccountId, AssetName, AssetFullName, AssetKey, EmployeeEmail, EmployeeUpnName, EmployeeUpnSuffix, SourceIp, AlertTypes, SignalTypes, SpikerzAlertIds, Devices, Locations, SourceIps, CampaignSummary\n",
+        "status": "Available",
+        "customDetails": {
+          "SourceIps": "SourceIps",
+          "FirstSeen": "FirstSeen",
+          "AssetKey": "AssetKey",
+          "LastSeen": "LastSeen",
+          "AlertTypes": "AlertTypes",
+          "Devices": "Devices",
+          "Locations": "Locations",
+          "SpikerzWorkspace": "WorkspaceName",
+          "SignalTypes": "SignalTypes",
+          "SpikerzWorkspaceId": "WorkspaceId",
+          "AffectedAccounts": "AffectedAccounts",
+          "SpikerzAlertIds": "SpikerzAlertIds"
+        },
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertDisplayNameFormat": "Spikerz - Takeover signals on {{AssetName}}, one of {{AffectedAccounts}} accounts in {{WorkspaceName}}",
+          "alertDescriptionFormat": "{{CampaignSummary}}"
+        },
+        "incidentConfiguration": {
+          "groupingConfiguration": {
+            "matchingMethod": "Selected",
+            "lookbackDuration": "P1D",
+            "groupByCustomDetails": [
+              "SpikerzWorkspaceId"
+            ],
+            "reopenClosedIncident": false,
+            "enabled": true
+          },
+          "createIncident": true
+        },
+        "severity": "High",
         "entityMappings": [
           {
-            "entityType": "Account",
             "fieldMappings": [
               {
                 "columnName": "AssetName",
@@ -30,10 +72,10 @@
                 "columnName": "AccountId",
                 "identifier": "CloudAppAccountId"
               }
-            ]
+            ],
+            "entityType": "Account"
           },
           {
-            "entityType": "Account",
             "fieldMappings": [
               {
                 "columnName": "EmployeeEmail",
@@ -47,75 +89,33 @@
                 "columnName": "EmployeeUpnSuffix",
                 "identifier": "UPNSuffix"
               }
-            ]
+            ],
+            "entityType": "Account"
           },
           {
-            "entityType": "CloudApplication",
             "fieldMappings": [
               {
                 "columnName": "Platform",
                 "identifier": "Name"
               }
-            ]
+            ],
+            "entityType": "CloudApplication"
           },
           {
-            "entityType": "IP",
             "fieldMappings": [
               {
                 "columnName": "SourceIp",
                 "identifier": "Address"
               }
-            ]
-          }
-        ],
-        "tactics": [
-          "ResourceDevelopment",
-          "InitialAccess",
-          "Persistence",
-          "Impact"
-        ],
-        "description": "Identifies takeover signals on three or more protected social media accounts of the same Spikerz workspace within two hours, such as suspicious logins, changes to recovery emails, phone numbers or two-factor methods, Spikerz lockouts, compromised users, new roles, or disconnected or deactivated accounts.\nA phishing wave or a leaked shared password usually hits several executives or brand accounts at once, and single-account alerts hide that.\nEach affected account becomes its own alert, and the alerts of one Spikerz workspace are grouped into one incident for 24 hours. When a workspace first crosses the threshold every affected account is alerted, and after that only accounts with new signals.\nRoutine new logins and password changes are left out, at least one account must have a signal other than a disconnection or deactivation, and MinAccounts sets the threshold.\n",
-        "triggerOperator": "gt",
-        "alertDetailsOverride": {
-          "alertDisplayNameFormat": "Spikerz - Takeover signals on {{AssetName}}, one of {{AffectedAccounts}} accounts in {{WorkspaceName}}",
-          "alertDescriptionFormat": "{{CampaignSummary}}"
-        },
-        "name": "Spikerz - Takeover signals on multiple protected accounts",
-        "customDetails": {
-          "SignalTypes": "SignalTypes",
-          "SpikerzWorkspace": "WorkspaceName",
-          "AssetKey": "AssetKey",
-          "AffectedAccounts": "AffectedAccounts",
-          "SpikerzWorkspaceId": "WorkspaceId",
-          "SpikerzAlertIds": "SpikerzAlertIds",
-          "Devices": "Devices",
-          "SourceIps": "SourceIps",
-          "AlertTypes": "AlertTypes",
-          "Locations": "Locations",
-          "FirstSeen": "FirstSeen",
-          "LastSeen": "LastSeen"
-        },
-        "query": "let RunInterval = 1h;\nlet Window = 2h;\nlet MinAccounts = 3;\nlet AccessTypes = dynamic([\"suspiciousActivityNewLogin\", \"unauthorizedUserDetected\", \"compromisedUserDetected\", \"compromisedUserPermissionRemoved\", \"autoAccountLockoutNewLoginTriggered\"]);\nlet RecoveryTypes = dynamic([\"emailChange\", \"emailRemoved\", \"phoneNumberChange\", \"phoneNumberRemoved\", \"2faChange\", \"2faRemoved\", \"autoAccountLockoutNumberChangedTriggered\", \"autoAccountLockout2FAChangedTriggered\"]);\nlet PrivilegeTypes = dynamic([\"roleAdded\"]);\nlet RemovalTypes = dynamic([\"accountDisconnected\", \"accountDeactivated\"]);\nlet TakeoverTypes = set_union(AccessTypes, RecoveryTypes, PrivilegeTypes, RemovalTypes);\nlet Signals = materialize(Spikerz_Alerts_CL\n  | where TimeGenerated > ago(Window)\n  | where AlertType in (TakeoverTypes)\n  | where coalesce(IsTest, false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | where isnotempty(WorkspaceId) and isnotempty(AccountId)\n  | extend\n      Signal = case(\n        AlertType in (AccessTypes), \"Access\",\n        AlertType in (RecoveryTypes), \"Recovery\",\n        AlertType in (PrivilegeTypes), \"Privilege\",\n        \"Removal\"),\n      IngestedAt = ingestion_time(),\n      EventTime = coalesce(AlertTime, TimeGenerated),\n      AssetKey = strcat(Platform, \":\", AccountId));\nlet Campaigns = Signals\n  | summarize\n      AffectedAccounts = dcount(AssetKey),\n      TakeoverAccounts = dcountif(AssetKey, Signal != \"Removal\"),\n      PreviousAccounts = dcountif(AssetKey, IngestedAt <= ago(RunInterval)),\n      LastIngested = max(IngestedAt)\n      by WorkspaceId\n  | where AffectedAccounts >= MinAccounts and TakeoverAccounts > 0 and LastIngested > ago(RunInterval)\n  | extend NewCampaign = PreviousAccounts < MinAccounts\n  | project WorkspaceId, AffectedAccounts, NewCampaign;\nSignals\n| join kind=inner Campaigns on WorkspaceId\n| summarize\n    FirstSeen = min(EventTime),\n    LastSeen = max(EventTime),\n    AccountLastIngested = max(IngestedAt),\n    AlertTypes = make_set(AlertType, 10),\n    SignalTypes = make_set(Signal, 4),\n    SpikerzAlertIds = make_set_if(AlertId, isnotempty(AlertId), 10),\n    Devices = make_set_if(Device, isnotempty(Device), 5),\n    Locations = make_set_if(Location, isnotempty(Location), 5),\n    SourceIps = make_set_if(SourceIp, isnotempty(SourceIp), 5),\n    SourceIp = take_anyif(SourceIp, isnotempty(SourceIp)),\n    EmployeeEmail = take_anyif(EmployeeEmail, isnotempty(EmployeeEmail)),\n    AssetUsername = take_anyif(AssetUsername, isnotempty(AssetUsername)),\n    AssetFullName = take_anyif(AssetFullName, isnotempty(AssetFullName)),\n    WorkspaceName = take_anyif(WorkspaceName, isnotempty(WorkspaceName))\n    by WorkspaceId, AffectedAccounts, NewCampaign, Platform, AccountId, AssetKey\n| where NewCampaign or AccountLastIngested > ago(RunInterval)\n| extend\n    AssetName = coalesce(AssetUsername, AccountId),\n    WorkspaceName = coalesce(WorkspaceName, WorkspaceId),\n    EmployeeEmail = tolower(EmployeeEmail)\n| extend\n    EmployeeUpnName = tostring(split(EmployeeEmail, \"@\")[0]),\n    EmployeeUpnSuffix = tostring(split(EmployeeEmail, \"@\")[1]),\n    CampaignSummary = strcat(\n      \"Spikerz raised takeover signals on \", AffectedAccounts, \" protected accounts in Spikerz workspace \", WorkspaceName,\n      \" within two hours. This alert is for the \", Platform, \" account \", AssetName,\n      \", which had these alert types: \", strcat_array(AlertTypes, \", \"), \".\",\n      iff(array_length(Devices) > 0, strcat(\" Devices: \", strcat_array(Devices, \", \"), \".\"), \"\"),\n      iff(array_length(Locations) > 0, strcat(\" Locations: \", strcat_array(Locations, \", \"), \".\"), \"\"),\n      iff(array_length(SourceIps) > 0, strcat(\" Source IP addresses: \", strcat_array(SourceIps, \", \"), \".\"), \"\"),\n      \" The alerts for the other accounts are in the same incident.\")\n| project LastSeen, FirstSeen, WorkspaceId, WorkspaceName, AffectedAccounts, Platform, AccountId, AssetName, AssetFullName, AssetKey, EmployeeEmail, EmployeeUpnName, EmployeeUpnSuffix, SourceIp, AlertTypes, SignalTypes, SpikerzAlertIds, Devices, Locations, SourceIps, CampaignSummary\n",
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "reopenClosedIncident": false,
-            "enabled": true,
-            "matchingMethod": "Selected",
-            "groupByCustomDetails": [
-              "SpikerzWorkspaceId"
             ],
-            "lookbackDuration": "P1D"
+            "entityType": "IP"
           }
-        },
-        "queryPeriod": "2h",
-        "severity": "High",
+        ],
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "queryFrequency": "1h",
-        "triggerThreshold": 0,
-        "status": "Available"
+        "name": "Spikerz - Takeover signals on multiple protected accounts",
+        "triggerThreshold": 0
       }
     }
   ]

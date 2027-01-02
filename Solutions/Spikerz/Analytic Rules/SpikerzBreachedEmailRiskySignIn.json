@@ -14,9 +14,49 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
+        "tactics": [
+          "InitialAccess",
+          "CredentialAccess"
+        ],
+        "queryPeriod": "7d",
+        "queryFrequency": "1h",
+        "description": "Identifies a successful Microsoft Entra ID sign-in that Microsoft Entra ID Protection rated as medium or high risk, for a user whose email address Spikerz found in a known data breach during the last 7 days.\nA leaked email address and a risky sign-in for the same identity point to credential stuffing or password reuse. Severity is high when the sign-in risk is high or the user is confirmed compromised, and medium otherwise.\nThe match is on the user principal name, so it works when UPNs and email addresses are the same. Sign-in risk data requires Microsoft Entra ID P2.\n",
+        "query": "let RunInterval = 1h;\nlet IngestionDelay = 1h;\nlet BreachLookback = 7d;\nlet BreachedEmails = materialize(Spikerz_Alerts_CL\n  | where TimeGenerated > ago(BreachLookback)\n  | where AlertType in (\"emailDataBreachesDetected\", \"employeeEmailDataBreachesDetected\")\n  | where coalesce(IsTest, false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | extend BreachedEmail = tolower(coalesce(tostring(Metadata.email), EmployeeEmail))\n  | where isnotempty(BreachedEmail)\n  | extend Sites = iff(array_length(Metadata.sites) > 0, Metadata.sites, bag_keys(EnrichedContext.sites))\n  | extend Sites = iff(array_length(Sites) > 0, Sites, dynamic([\"\"]))\n  | mv-expand Site = Sites to typeof(string)\n  | summarize\n      BreachedSites = make_set_if(Site, isnotempty(Site), 20),\n      BreachAlertIds = make_set(AlertId, 10),\n      BreachTypes = make_set(AlertType, 2),\n      SpikerzWorkspace = take_anyif(WorkspaceName, isnotempty(WorkspaceName)),\n      LastBreachAlert = max(coalesce(AlertTime, TimeGenerated))\n      by BreachedEmail);\nlet BreachedList = BreachedEmails | project BreachedEmail;\nSigninLogs\n| where TimeGenerated > ago(RunInterval + IngestionDelay)\n| where ingestion_time() > ago(RunInterval)\n| where ResultType == \"0\"\n| where RiskLevelDuringSignIn in~ (\"medium\", \"high\")\n| where UserPrincipalName in~ (BreachedList)\n| extend Upn = tolower(UserPrincipalName), Country = tostring(LocationDetails.countryOrRegion)\n| summarize\n    FirstSignIn = min(TimeGenerated),\n    SignIns = count(),\n    IPAddresses = make_set(IPAddress, 10),\n    Apps = make_set(AppDisplayName, 10),\n    Countries = make_set_if(Country, isnotempty(Country), 5),\n    RiskLevels = make_set(tolower(RiskLevelDuringSignIn), 5),\n    RiskStates = make_set(tolower(RiskState), 5),\n    arg_max(TimeGenerated, IPAddress)\n    by Upn, UserId\n| join kind=inner BreachedEmails on $left.Upn == $right.BreachedEmail\n| extend\n    Severity = iff(set_has_element(RiskLevels, \"high\") or set_has_element(RiskStates, \"confirmedcompromised\"), \"High\", \"Medium\"),\n    UpnName = tostring(split(Upn, \"@\")[0]),\n    UpnSuffix = tostring(split(Upn, \"@\")[1])\n| extend SignInSummary = strcat(\n    Upn, \" signed in to Microsoft Entra ID \", SignIns, \" time(s) with \", strcat_array(RiskLevels, \"/\"), \" sign-in risk, last from \", IPAddress, \".\",\n    \" Spikerz found this email address in a data breach\",\n    iff(array_length(BreachedSites) > 0, strcat(\" (\", strcat_array(BreachedSites, \", \"), \")\"), \"\"),\n    \", last reported \", format_datetime(LastBreachAlert, \"yyyy-MM-dd HH:mm\"), \" UTC.\")\n| project TimeGenerated, FirstSignIn, Upn, UpnName, UpnSuffix, UserId, IPAddress, IPAddresses, Apps, Countries, RiskLevels, RiskStates, SignIns, Severity, BreachedSites, BreachAlertIds, BreachTypes, SpikerzWorkspace, LastBreachAlert, SignInSummary\n",
+        "status": "Available",
+        "customDetails": {
+          "BreachTypes": "BreachTypes",
+          "Countries": "Countries",
+          "RiskLevels": "RiskLevels",
+          "SignInIps": "IPAddresses",
+          "LastBreachAlert": "LastBreachAlert",
+          "Apps": "Apps",
+          "BreachedSites": "BreachedSites",
+          "RiskStates": "RiskStates",
+          "SpikerzWorkspace": "SpikerzWorkspace",
+          "SignIns": "SignIns",
+          "SpikerzAlertIds": "BreachAlertIds"
+        },
+        "triggerOperator": "gt",
+        "alertDetailsOverride": {
+          "alertSeverityColumnName": "Severity",
+          "alertDisplayNameFormat": "Spikerz - Breached email {{Upn}} had a risky Microsoft Entra ID sign-in",
+          "alertDescriptionFormat": "{{SignInSummary}}"
+        },
+        "incidentConfiguration": {
+          "groupingConfiguration": {
+            "matchingMethod": "Selected",
+            "lookbackDuration": "P1D",
+            "reopenClosedIncident": false,
+            "groupByEntities": [
+              "Account"
+            ],
+            "enabled": true
+          },
+          "createIncident": true
+        },
+        "severity": "Medium",
         "entityMappings": [
           {
-            "entityType": "Account",
             "fieldMappings": [
               {
                 "columnName": "UpnName",
@@ -30,64 +70,24 @@
                 "columnName": "UserId",
                 "identifier": "AadUserId"
               }
-            ]
+            ],
+            "entityType": "Account"
           },
           {
-            "entityType": "IP",
             "fieldMappings": [
               {
                 "columnName": "IPAddress",
                 "identifier": "Address"
               }
-            ]
-          }
-        ],
-        "tactics": [
-          "InitialAccess",
-          "CredentialAccess"
-        ],
-        "description": "Identifies a successful Microsoft Entra ID sign-in that Microsoft Entra ID Protection rated as medium or high risk, for a user whose email address Spikerz found in a known data breach during the last 7 days.\nA leaked email address and a risky sign-in for the same identity point to credential stuffing or password reuse. Severity is high when the sign-in risk is high or the user is confirmed compromised, and medium otherwise.\nThe match is on the user principal name, so it works when UPNs and email addresses are the same. Sign-in risk data requires Microsoft Entra ID P2.\n",
-        "triggerOperator": "gt",
-        "alertDetailsOverride": {
-          "alertSeverityColumnName": "Severity",
-          "alertDescriptionFormat": "{{SignInSummary}}",
-          "alertDisplayNameFormat": "Spikerz - Breached email {{Upn}} had a risky Microsoft Entra ID sign-in"
-        },
-        "name": "Spikerz - Breached email with risky Microsoft Entra ID sign-in",
-        "customDetails": {
-          "RiskLevels": "RiskLevels",
-          "SpikerzWorkspace": "SpikerzWorkspace",
-          "BreachTypes": "BreachTypes",
-          "SpikerzAlertIds": "BreachAlertIds",
-          "Countries": "Countries",
-          "SignIns": "SignIns",
-          "BreachedSites": "BreachedSites",
-          "Apps": "Apps",
-          "SignInIps": "IPAddresses",
-          "LastBreachAlert": "LastBreachAlert",
-          "RiskStates": "RiskStates"
-        },
-        "query": "let RunInterval = 1h;\nlet IngestionDelay = 1h;\nlet BreachLookback = 7d;\nlet BreachedEmails = materialize(Spikerz_Alerts_CL\n  | where TimeGenerated > ago(BreachLookback)\n  | where AlertType in (\"emailDataBreachesDetected\", \"employeeEmailDataBreachesDetected\")\n  | where coalesce(IsTest, false) == false\n  | where not(AccountId startswith \"test_account_\") and not(WorkspaceName startswith \"test_workspace\")\n  | extend BreachedEmail = tolower(coalesce(tostring(Metadata.email), EmployeeEmail))\n  | where isnotempty(BreachedEmail)\n  | extend Sites = iff(array_length(Metadata.sites) > 0, Metadata.sites, bag_keys(EnrichedContext.sites))\n  | extend Sites = iff(array_length(Sites) > 0, Sites, dynamic([\"\"]))\n  | mv-expand Site = Sites to typeof(string)\n  | summarize\n      BreachedSites = make_set_if(Site, isnotempty(Site), 20),\n      BreachAlertIds = make_set(AlertId, 10),\n      BreachTypes = make_set(AlertType, 2),\n      SpikerzWorkspace = take_anyif(WorkspaceName, isnotempty(WorkspaceName)),\n      LastBreachAlert = max(coalesce(AlertTime, TimeGenerated))\n      by BreachedEmail);\nlet BreachedList = BreachedEmails | project BreachedEmail;\nSigninLogs\n| where TimeGenerated > ago(RunInterval + IngestionDelay)\n| where ingestion_time() > ago(RunInterval)\n| where ResultType == \"0\"\n| where RiskLevelDuringSignIn in~ (\"medium\", \"high\")\n| where UserPrincipalName in~ (BreachedList)\n| extend Upn = tolower(UserPrincipalName), Country = tostring(LocationDetails.countryOrRegion)\n| summarize\n    FirstSignIn = min(TimeGenerated),\n    SignIns = count(),\n    IPAddresses = make_set(IPAddress, 10),\n    Apps = make_set(AppDisplayName, 10),\n    Countries = make_set_if(Country, isnotempty(Country), 5),\n    RiskLevels = make_set(tolower(RiskLevelDuringSignIn), 5),\n    RiskStates = make_set(tolower(RiskState), 5),\n    arg_max(TimeGenerated, IPAddress)\n    by Upn, UserId\n| join kind=inner BreachedEmails on $left.Upn == $right.BreachedEmail\n| extend\n    Severity = iff(set_has_element(RiskLevels, \"high\") or set_has_element(RiskStates, \"confirmedcompromised\"), \"High\", \"Medium\"),\n    UpnName = tostring(split(Upn, \"@\")[0]),\n    UpnSuffix = tostring(split(Upn, \"@\")[1])\n| extend SignInSummary = strcat(\n    Upn, \" signed in to Microsoft Entra ID \", SignIns, \" time(s) with \", strcat_array(RiskLevels, \"/\"), \" sign-in risk, last from \", IPAddress, \".\",\n    \" Spikerz found this email address in a data breach\",\n    iff(array_length(BreachedSites) > 0, strcat(\" (\", strcat_array(BreachedSites, \", \"), \")\"), \"\"),\n    \", last reported \", format_datetime(LastBreachAlert, \"yyyy-MM-dd HH:mm\"), \" UTC.\")\n| project TimeGenerated, FirstSignIn, Upn, UpnName, UpnSuffix, UserId, IPAddress, IPAddresses, Apps, Countries, RiskLevels, RiskStates, SignIns, Severity, BreachedSites, BreachAlertIds, BreachTypes, SpikerzWorkspace, LastBreachAlert, SignInSummary\n",
-        "incidentConfiguration": {
-          "createIncident": true,
-          "groupingConfiguration": {
-            "reopenClosedIncident": false,
-            "enabled": true,
-            "matchingMethod": "Selected",
-            "groupByEntities": [
-              "Account"
             ],
-            "lookbackDuration": "P1D"
+            "entityType": "IP"
           }
-        },
-        "queryPeriod": "7d",
-        "severity": "Medium",
+        ],
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "queryFrequency": "1h",
-        "triggerThreshold": 0,
-        "status": "Available"
+        "name": "Spikerz - Breached email with risky Microsoft Entra ID sign-in",
+        "triggerThreshold": 0
       }
     }
   ]

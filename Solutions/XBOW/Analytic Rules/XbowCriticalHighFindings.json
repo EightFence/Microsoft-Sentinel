@@ -14,17 +14,6 @@
       "kind": "Scheduled",
       "apiVersion": "2021-03-01-preview",
       "properties": {
-        "entityMappings": [
-          {
-            "entityType": "URL",
-            "fieldMappings": [
-              {
-                "columnName": "StartUrl",
-                "identifier": "Url"
-              }
-            ]
-          }
-        ],
         "tactics": [
           "InitialAccess",
           "Execution",
@@ -32,45 +21,56 @@
           "DefenseEvasion",
           "Impact"
         ],
+        "queryPeriod": "1h",
+        "queryFrequency": "30m",
         "description": "Creates an incident for each Critical or High severity finding reported by XBOW that\nis currently in an open state. These findings represent the most severe security issues\nand require immediate attention. Each alert is deduplicated per finding so re-ingestion\nof the same finding does not produce duplicate incidents.\n",
+        "query": "XbowFindings_CL\n| where TimeGenerated > ago(1h)\n| where tolower(Severity) in ('critical', 'high')\n| where isempty(State) or tolower(State) == 'open'\n| summarize arg_max(TimeGenerated, *) by FindingId\n| join kind=leftouter (\n    XbowAssets_CL\n    | summarize arg_max(TimeGenerated, *) by AssetId\n    | project AssetId, StartUrl\n) on AssetId\n| project\n    TimeGenerated,\n    FindingId,\n    FindingName,\n    Severity,\n    State,\n    Summary,\n    Impact,\n    Mitigations,\n    Recipe,\n    AssetId,\n    AssetName,\n    OrganizationId,\n    CreatedAt,\n    StartUrl\n",
+        "status": "Available",
+        "customDetails": {
+          "FindingID": "FindingId",
+          "Mitigations": "Mitigations",
+          "CreatedAt": "CreatedAt",
+          "OrganizationID": "OrganizationId",
+          "AssetName": "AssetName",
+          "FindingName": "FindingName",
+          "AssetID": "AssetId",
+          "Severity": "Severity",
+          "State": "State"
+        },
         "triggerOperator": "gt",
         "alertDetailsOverride": {
           "alertDisplayNameFormat": "XBOW {{Severity}}: {{FindingName}}",
           "alertDescriptionFormat": "{{Severity}} severity finding on {{AssetName}}. {{Summary}}"
         },
-        "name": "XbowCriticalHighFindings",
-        "customDetails": {
-          "State": "State",
-          "FindingName": "FindingName",
-          "Mitigations": "Mitigations",
-          "FindingID": "FindingId",
-          "AssetName": "AssetName",
-          "CreatedAt": "CreatedAt",
-          "OrganizationID": "OrganizationId",
-          "Severity": "Severity",
-          "AssetID": "AssetId"
-        },
-        "query": "XbowFindings_CL\n| where TimeGenerated > ago(1h)\n| where tolower(Severity) in ('critical', 'high')\n| where isempty(State) or tolower(State) == 'open'\n| summarize arg_max(TimeGenerated, *) by FindingId\n| join kind=leftouter (\n    XbowAssets_CL\n    | summarize arg_max(TimeGenerated, *) by AssetId\n    | project AssetId, StartUrl\n) on AssetId\n| project\n    TimeGenerated,\n    FindingId,\n    FindingName,\n    Severity,\n    State,\n    Summary,\n    Impact,\n    Mitigations,\n    Recipe,\n    AssetId,\n    AssetName,\n    OrganizationId,\n    CreatedAt,\n    StartUrl\n",
         "incidentConfiguration": {
-          "createIncident": true,
           "groupingConfiguration": {
-            "reopenClosedIncident": false,
-            "enabled": true,
             "matchingMethod": "Selected",
+            "lookbackDuration": "24h",
             "groupByCustomDetails": [
               "FindingID"
             ],
-            "lookbackDuration": "24h"
-          }
+            "reopenClosedIncident": false,
+            "enabled": true
+          },
+          "createIncident": true
         },
-        "queryPeriod": "1h",
         "severity": "High",
+        "entityMappings": [
+          {
+            "fieldMappings": [
+              {
+                "columnName": "StartUrl",
+                "identifier": "Url"
+              }
+            ],
+            "entityType": "URL"
+          }
+        ],
         "eventGroupingSettings": {
           "aggregationKind": "AlertPerResult"
         },
-        "queryFrequency": "30m",
-        "triggerThreshold": 0,
-        "status": "Available"
+        "name": "XbowCriticalHighFindings",
+        "triggerThreshold": 0
       }
     }
   ]
